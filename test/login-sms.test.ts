@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { ShopError } from "../src/errors.js";
+import { phoneDigits, resetCooldown, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+
+// The login timer never keeps the process alive by itself; here nothing else does.
+const keepAlive = setInterval(() => {}, 1_000);
+after(() => clearInterval(keepAlive));
+
+test("phone numbers are sent in the form the site uses", () => {
+  assert.equal(SMS_SITES.gippo.phone("+375 (29) 123-45-67"), "+375291234567");
+  assert.equal(SMS_SITES.gippo.phone("80291234567"), "+375291234567");
+  assert.equal(SMS_SITES.gippo.phone("+7 999 123 45 67"), undefined);
+  assert.equal(SMS_SITES.gippo.phone("+375 29 123 45"), undefined);
+  // Pasted or typed after the "+375 " already in the field.
+  assert.equal(SMS_SITES.gippo.phone("+375 +375291234567"), "+375291234567");
+  assert.equal(SMS_SITES.gippo.phone("+375 80291234567"), "+375291234567");
+  assert.equal(SMS_SITES.gippo.phone("+375 80 291 23 45"), undefined);
+  // Typing and deleting inside the prefix must not grow it.
+  assert.deepEqual(["", "37", "+375 2", "80", "29"].map(phoneDigits), ["375", "375", "3752", "375", "37529"]);
+});
+
+test("the login page answers only on its secret path, from its own host, to JSON", { timeout: 10_000 }, async () => {
+  const stop = new AbortController();
+  let url = "";
+  let opened = "";
+  const running = smsLogin(SMS_SITES.gippo, stop.signal, (u) => (url = u), (u) => (opened = u)).catch((e: Error) => e.name);
+  while (!url) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(opened, url);
+  const post = (path: string, v: string, type = "application/json") =>
+    fetch(url + path, { method: "POST", headers: { "Content-Type": type }, body: JSON.stringify({ v }) });
+  try {
+    assert.match(await (await fetch(url)).text(), /Получить SMS/);
+    assert.equal((await fetch(url.replace(/[0-9a-f]+$/, "nope"))).status, 404);
+    assert.equal((await post("/phone", "+375291234567", "text/plain")).status, 404);
+    assert.match(await (await post("/phone", "12345")).text(), /белорусский номер/);
+    // The site wants the user's consent, so it is never sent on their behalf.
+    assert.match(await (await post("/phone", "+375291234567")).text(), /Без согласия/);
+    assert.match(await (await post("/code", "1234")).text(), /Сначала получи код/);
+    // DNS rebinding: a foreign name pointing at 127.0.0.1.
+    const port = new URL(url).port;
+    const { request } = await import("node:http");
+    const status = await new Promise<number>((resolve) =>
+      request({ host: "127.0.0.1", port, path: new URL(url).pathname, headers: { Host: `evil.example:${port}` } }, (res) => resolve(res.statusCode!)).end(),
+    );
+    assert.equal(status, 403);
+  } finally {
+    stop.abort();
+  }
+  assert.equal(await running, "AbortError");
+});
+
+/** Runs a login against a fake site; requests to the local page stay real. Never saves to the home folder. */
+async function withFakeSite(work: (post: (path: string, v: string) => Promise<any>, state: { saved: string[]; sms: number; result: Promise<unknown>; html: string }) => Promise<void>) {
+  resetCooldown();
+  const real = globalThis.fetch;
+  const state = { saved: [] as string[], sms: 0, result: Promise.resolve() as Promise<unknown>, html: "" };
+  globalThis.fetch = (async (input: any, init: any) => {
+    const url = String(input);
+    if (url.startsWith("http://127.0.0.1")) return real(input, init);
+    if (url.endsWith("/api/guest/v2/auth")) {
+      assert.equal(init.redirect, "error");
+      assert.deepEqual(JSON.parse(init.body), { phone_number: "+375291234567", personal_data_processing: true });
+      state.sms++;
+      return new Response(null, { status: 204 });
+    }
+    if (url.endsWith("/api/guest/token")) {
+      return JSON.parse(init.body).code === "1234"
+        ? new Response(JSON.stringify({ token: "12|good" }))
+        : new Response(JSON.stringify({ message: "WRONG", errors: { code: ["WRONG"] } }), { status: 422 });
+    }
+    assert.ok(url.endsWith("/api/self"));
+    return init.headers.Authorization === "Bearer 12|good" ? new Response("{}") : new Response("{}", { status: 401 });
+  }) as typeof fetch;
+  const stop = new AbortController();
+  try {
+    let url = "";
+    state.result = smsLogin(SMS_SITES.gippo, stop.signal, (u) => (url = u), () => {}, (s) => state.saved.push(s)).then(() => "ok", (e: Error) => e.message);
+    while (!url) await new Promise((r) => setTimeout(r, 10));
+    state.html = await (await real(url)).text();
+    const post = async (path: string, v: string) => (await real(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, terms: true }) })).json();
+    await work(post, state);
+  } finally {
+    stop.abort();
+    globalThis.fetch = real;
+  }
+}
+
+test("a full login saves the token only after the site accepts the code", { timeout: 10_000 }, () =>
+  withFakeSite(async (post, state) => {
+    assert.match(state.html, /const phoneDigits = function phoneDigits/);
+    assert.deepEqual(await post("/phone", "+375 29 123 45 67"), {});
+    assert.match((await post("/code", "9999")).error, /WRONG/);
+    assert.deepEqual(state.saved, []);
+    assert.deepEqual(await post("/code", "1234"), {});
+    assert.deepEqual(state.saved, ["12|good"]);
+    assert.equal(await state.result, "ok");
+  }));
+
+test("five wrong codes end the login, so the next one opens a fresh page", { timeout: 10_000 }, () =>
+  withFakeSite(async (post, state) => {
+    await post("/phone", "+375291234567");
+    for (let i = 0; i < 5; i++) assert.match((await post("/code", "9999")).error, /WRONG/);
+    assert.match(String(await state.result), /a new page will open/);
+    assert.deepEqual(state.saved, []);
+  }));
+
+test("one login page sends at most five SMS", { timeout: 10_000 }, () =>
+  withFakeSite(async (post, state) => {
+    for (let i = 0; i < 7; i++) {
+      resetCooldown();
+      await post("/phone", "+375291234567");
+    }
+    assert.equal(state.sms, 5);
+  }));
+
+test("each store gets the number in its own form", () => {
+  assert.equal(SMS_SITES.gippo.phone("80 29 123-45-67"), "+375291234567");
+  assert.equal(SMS_SITES.green.phone("80 29 123-45-67"), "+375 29 123 45 67");
+  assert.equal(SMS_SITES.green.phone("+7 999 123 45 67"), undefined);
+});
+
+/** Opens a login of a fake store and gives the test its page. */
+async function withPage(site: SmsSite, work: (post: (path: string, body: object) => Promise<any>) => Promise<void>) {
+  const stop = new AbortController();
+  let url = "";
+  const saved: string[] = [];
+  const running = smsLogin(site, stop.signal, (u) => (url = u), () => {}, (s) => saved.push(s)).then(() => "done", (e: Error) => e.message);
+  while (!url) await new Promise((r) => setTimeout(r, 5));
+  const post = async (path: string, body: object) =>
+    (await fetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
+  try {
+    await work(post);
+  } finally {
+    stop.abort();
+  }
+  return { result: await running, saved };
+}
+const fakeStore = (over: Partial<SmsSite> = {}): SmsSite => ({ ...SMS_SITES.green, sendCode: async () => {}, confirm: async () => "Authorization=x", ...over });
+
+test("codes sent at the same time cannot exceed the limit of five", { timeout: 10_000 }, async () => {
+  resetCooldown();
+  let asked = 0;
+  const site = fakeStore({
+    confirm: async () => {
+      asked++;
+      await new Promise((r) => setTimeout(r, 20));
+      throw new ShopError("wrong code");
+    },
+  });
+  await withPage(site, async (post) => {
+    await post("/phone", { v: "+375291234567" });
+    await Promise.allSettled(Array.from({ length: 12 }, () => post("/code", { v: "1234" })));
+  });
+  assert.equal(asked, 5);
+});
+
+test("nothing is saved after the login has ended", { timeout: 10_000 }, async () => {
+  resetCooldown();
+  let confirm = (_: string) => {};
+  const site = fakeStore({ confirm: () => new Promise((resolve) => (confirm = resolve)) });
+  const { saved } = await withPage(site, async (post) => {
+    await post("/phone", { v: "+375291234567" });
+    void post("/code", { v: "1234" }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  confirm("Authorization=late");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(saved, []);
+});
+
+test("a second SMS has to wait, also on a new page", { timeout: 10_000 }, async () => {
+  let sent = 0;
+  const site = fakeStore({ sendCode: async () => void sent++ });
+  resetCooldown();
+  await withPage(site, async (post) => {
+    assert.deepEqual(await post("/phone", { v: "+375291234567" }), {});
+    assert.match((await post("/phone", { v: "+375291234567" })).error, /Подожди/);
+  });
+  await withPage(site, async (post) => assert.match((await post("/phone", { v: "+375291234567" })).error, /Подожди/));
+  assert.equal(sent, 1);
+});
