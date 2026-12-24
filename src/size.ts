@@ -23,7 +23,7 @@ export function parseSize(text: string | undefined): Size | undefined {
   // Multipacks first, or "8х62.5 г" would be read as 62.5 g.
   take(String.raw`(\d+)${TIMES}${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
   take(String.raw`${NUMBER}\s*${UNIT}${TIMES}(\d+)(?:\s*шт)?`, (m) => toSize(m[3]!, m[1]!, m[2]!));
-  take(String.raw`${COUNT}\s*по\s*${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
+  take(String.raw`${COUNT}(?:\s*по\s*|${TIMES})${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
   take(String.raw`${NUMBER}\s*${UNIT}`, (m) => toSize("1", m[1]!, m[2]!));
   const [first] = found;
   return first && found.every((s) => s.unit === first.unit && s.amount === first.amount) ? first : undefined;

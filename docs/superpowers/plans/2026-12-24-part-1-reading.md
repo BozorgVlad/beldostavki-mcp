@@ -129,6 +129,8 @@ test("sizes are read from real product names", () => {
     ["Сахар бел 5г*50шт", g(250)],
     ["Чай пакетир. 100пак по 2г", g(200)],
     ["Чай пакетированный 25* 2 г", g(50)],
+    ["Чай 25пак х 2г", g(50)],
+    ["Рис 4пак*100г, 400г", g(400)],
     ["Мука М54-28 ф.2 кг", g(2000)],
     ["Капля 50% 200 г пакет 200г", g(200)],
     ["Кефир 0,5 кг п-п 500г", g(500)],
@@ -188,7 +190,7 @@ export function parseSize(text: string | undefined): Size | undefined {
   // Multipacks first, or "8х62.5 г" would be read as 62.5 g.
   take(String.raw`(\d+)${TIMES}${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
   take(String.raw`${NUMBER}\s*${UNIT}${TIMES}(\d+)(?:\s*шт)?`, (m) => toSize(m[3]!, m[1]!, m[2]!));
-  take(String.raw`${COUNT}\s*по\s*${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
+  take(String.raw`${COUNT}(?:\s*по\s*|${TIMES})${NUMBER}\s*${UNIT}`, (m) => toSize(m[1]!, m[2]!, m[3]!));
   take(String.raw`${NUMBER}\s*${UNIT}`, (m) => toSize("1", m[1]!, m[2]!));
   const [first] = found;
   return first && found.every((s) => s.unit === first.unit && s.amount === first.amount) ? first : undefined;
