@@ -104,3 +104,7 @@ test("past orders count packs and keep products only", async () => {
   assert.deepEqual(orders[0]!.products, [{ id: "2199017", name: "Картофель 1 кг", quantity: 2 }]);
   assert.doesNotMatch(JSON.stringify(orders), /СЕКРЕТ/);
 });
+
+test("a missing product is said plainly", async () => {
+  await assert.rejects(shopWith({}).shop.product("1"), /no such product/);
+});

@@ -129,7 +129,14 @@ export class Edostavka implements Store {
   }
 
   async product(id: string, signal?: AbortSignal) {
-    const { product: p, review } = await this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, signal });
+    let answer: { product?: RawProduct; review?: RawReviews };
+    try {
+      answer = await this.api.call("GET", `product/${id}`, { guest: true, signal });
+    } catch (e) {
+      if (e instanceof ShopError && e.http === 404) throw new ShopError("Edostavka has no such product. Take the id from search_products.", 404);
+      throw e;
+    }
+    const { product: p, review } = answer;
     if (!p) throw new SiteChanged("edostavka", "no product");
     const properties = [...(p.additionalProperties ?? []).flatMap((g) => g.groupProperty ?? []), ...(p.customPropertyGroup ?? [])];
     return {

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { GREEN, SiteApi } from "../src/stores/site-api.js";
 import { LoginRequired, Unreachable } from "../src/errors.js";
 import { Green } from "../src/stores/green.js";
+import { searchView } from "../src/stores/view.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -188,4 +189,10 @@ test("pickup uses its own store, an address outside the zones keeps the saved on
 test("an active address missing from the saved list still has its id", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([]) : undefined) });
   assert.equal((await shop.deliveryAddress!()).active!.id, "7");
+});
+
+test("a pack range is said once", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET products/2" ? json(product(2, { unit: "weight", weightStep: 2000, volume: "фасовка:1,5-2кг" })) : undefined) });
+  const view = searchView((await shop.product("2")).product);
+  assert.deepEqual([view.pack, view.size], ["1.5-2 kg", undefined]);
 });

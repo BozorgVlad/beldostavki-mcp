@@ -22,7 +22,8 @@ export function searchView(p: Product) {
     per: p.byWeight ? "kg" : undefined,
     pack: packOf(p),
     packPrice: p.packPrice,
-    size: sizeInName ? undefined : p.size,
+    // A pack range already says what the size of weighed goods says.
+    size: sizeInName || (p.packKg && p.packMinKg) ? undefined : p.size,
     grossKg: sizeInName || p.size || p.byWeight ? undefined : p.grossKg,
     unitPrice: p.unitPrice,
     minQuantity: (p.minQuantity ?? 1) > 1 ? p.minQuantity : undefined,
