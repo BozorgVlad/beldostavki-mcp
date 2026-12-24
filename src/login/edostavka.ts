@@ -6,6 +6,7 @@ import { openBrowser } from "./browser.js";
 import { Edostavka, type AccountState } from "../stores/edostavka.js";
 import { Blocked, LoginRequired, ShopError, WindowClosed } from "../errors.js";
 import { readPause } from "../stores/edostavka-pause.js";
+import { saveLogin } from "../lock.js";
 import { sessions } from "../session.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
@@ -64,7 +65,7 @@ async function openSignedIn(send: Send, token: string) {
 export async function waitUntilReady(
   send: Send,
   signal: AbortSignal,
-  { state: stateOf = accountState, save = sessions.edostavka.save, pollMs = 2_000, askMs = 10_000, timeoutMs = LOGIN_TIMEOUT_MS } = {},
+  { state: stateOf = accountState, save = (token: string): unknown => saveLogin("edostavka", token), pollMs = 2_000, askMs = 10_000, timeoutMs = LOGIN_TIMEOUT_MS } = {},
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let token: string | undefined;
@@ -88,7 +89,7 @@ export async function waitUntilReady(
       return false;
     }
     if (state === "signed_out") return false;
-    if (current !== saved) save((saved = current));
+    if (current !== saved) await save((saved = current));
     return state === "ready";
   };
 

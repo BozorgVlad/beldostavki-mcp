@@ -52,10 +52,10 @@ test("the login page answers only on its secret path, from its own host, to JSON
 });
 
 /** Runs a login against a fake site; requests to the local page stay real. Never saves to the home folder. */
-async function withFakeSite(work: (post: (path: string, v: string) => Promise<any>, state: { saved: string[]; sms: number; result: Promise<unknown>; html: string }) => Promise<void>) {
+async function withFakeSite(work: (post: (path: string, v: string) => Promise<any>, state: { saved: string[]; sms: number; result: Promise<unknown>; html: string; stop: () => void }) => Promise<void>) {
   resetCooldown();
   const real = globalThis.fetch;
-  const state = { saved: [] as string[], sms: 0, result: Promise.resolve() as Promise<unknown>, html: "" };
+  const state = { saved: [] as string[], sms: 0, result: Promise.resolve() as Promise<unknown>, html: "", stop: () => stop.abort() };
   globalThis.fetch = (async (input: any, init: any) => {
     const url = String(input);
     if (url.startsWith("http://127.0.0.1")) return real(input, init);
@@ -76,7 +76,11 @@ async function withFakeSite(work: (post: (path: string, v: string) => Promise<an
   const stop = new AbortController();
   try {
     let url = "";
-    state.result = smsLogin(SMS_SITES.gippo, stop.signal, (u) => (url = u), () => {}, (s) => state.saved.push(s)).then(() => "ok", (e: Error) => e.message);
+    state.result = smsLogin(SMS_SITES.gippo, stop.signal, (u) => (url = u), () => {}, async (s, wanted) => {
+      // As if another call held the lock.
+      await new Promise((r) => setTimeout(r, 50));
+      if (wanted()) state.saved.push(s);
+    }).then(() => "ok", (e: Error) => e.message);
     while (!url) await new Promise((r) => setTimeout(r, 10));
     state.html = await (await real(url)).text();
     const post = async (path: string, v: string) => (await real(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, terms: true }) })).json();
@@ -86,6 +90,17 @@ async function withFakeSite(work: (post: (path: string, v: string) => Promise<an
     globalThis.fetch = real;
   }
 }
+
+test("a login that ends while it waits to be saved is not saved", { timeout: 10_000 }, () =>
+  withFakeSite(async (post, state) => {
+    await post("/phone", "+375 29 123-45-67");
+    const code = post("/code", "1234").catch(() => "closed");
+    await new Promise((r) => setTimeout(r, 30));
+    state.stop();
+    await code;
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(state.saved, []);
+  }));
 
 test("a full login saves the token only after the site accepts the code", { timeout: 10_000 }, () =>
   withFakeSite(async (post, state) => {

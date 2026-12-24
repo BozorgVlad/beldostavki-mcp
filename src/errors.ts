@@ -1,6 +1,6 @@
 import { LABEL, type StoreName } from "./stores/types.js";
 
-export type Status = "failed" | "login_required" | "not_attempted";
+export type Status = "failed" | "login_required" | "address_required" | "busy" | "not_attempted" | "unknown";
 
 /** An error whose message is safe and useful to show to the model and the user. */
 export class ShopError extends Error {
@@ -52,6 +52,14 @@ export class NotAttempted extends ShopError {
   override readonly status = "not_attempted";
   constructor() {
     super("Not asked: the call ran out of time or stopped after a failure. Repeat it for these items.");
+  }
+}
+
+/** Another process, or another call, is changing the same store. */
+export class Busy extends ShopError {
+  override readonly status = "busy";
+  constructor(store: StoreName) {
+    super(`Another call is changing ${LABEL[store]} now, so nothing was changed. Repeat the call in a minute.`);
   }
 }
 

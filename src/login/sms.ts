@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ShopError } from "../errors.js";
-import { sessions } from "../session.js";
+import { saveLogin } from "../lock.js";
 import { GIPPO, Gippo } from "../stores/gippo.js";
 import { GREEN, Green } from "../stores/green.js";
 import { clean } from "../stores/shared.js";
@@ -115,7 +115,7 @@ export async function smsLogin(
   signal: AbortSignal,
   onUrl: (url: string) => void = () => {},
   open = openInBrowser,
-  save: (session: string) => void = sessions[site.store].save,
+  save: (session: string, wanted: () => boolean) => unknown = (session, wanted) => saveLogin(site.store, session, wanted),
 ): Promise<void> {
   const secret = randomBytes(16).toString("hex");
   let phone: string | undefined;
@@ -162,10 +162,10 @@ export async function smsLogin(
         codesLeft--;
         checking++;
         const session = await site.confirm(phone, v).finally(() => checking--);
-        // The page may have been closed or timed out meanwhile.
+        if (!ended && !session) throw new PageError("Сайт принял код, но вход не работает. Возможно, сайт изменился.");
+        // The page may have been closed or timed out meanwhile, also while the login waits to be saved.
+        if (!ended && session) await save(session, () => !ended);
         if (ended) throw new PageError("Этот вход уже завершён. Попроси ассистента начать вход заново.");
-        if (!session) throw new PageError("Сайт принял код, но вход не работает. Возможно, сайт изменился.");
-        save(session);
         codesLeft = Infinity;
         send(200, "{}");
         return done();
