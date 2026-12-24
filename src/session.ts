@@ -19,6 +19,14 @@ export const VALID: Record<StoreName, RegExp> = {
   green: /^[\w.-]+=[\w.%+/=-]+(; [\w.-]+=[\w.%+/=-]+)*$/,
 };
 
+/** A new file replaces the old one, so loose permissions are not inherited and nobody reads half a file. */
+export function replaceFile(file: string, value: string) {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const fresh = `${file}.${process.pid}.new`;
+  writeFileSync(fresh, value, { mode: 0o600 });
+  renameSync(fresh, file);
+}
+
 export function createSession(store: StoreName, file: string): Session {
   const valid = VALID[store];
   return {
@@ -37,11 +45,7 @@ export function createSession(store: StoreName, file: string): Session {
     },
     save(value) {
       if (!valid.test(value)) throw new ShopError(`${LABEL[store]} returned a login in an unknown format. The site may have changed.`);
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      // A new file replaces the old one, so loose permissions are not inherited.
-      const fresh = `${file}.${process.pid}.new`;
-      writeFileSync(fresh, value, { mode: 0o600 });
-      renameSync(fresh, file);
+      replaceFile(file, value);
     },
   };
 }
