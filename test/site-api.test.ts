@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../src/errors.js";
+import { GIPPO, GREEN, SiteApi } from "../src/stores/site-api.js";
+
+const answer = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
+
+test("a login never reaches another host or a public request", async () => {
+  const seen: { host: string; headers: Record<string, string> }[] = [];
+  const fetchFn = (async (url: URL, init: RequestInit) => {
+    seen.push({ host: new URL(url).host, headers: init.headers as Record<string, string> });
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+  const green = new SiteApi(GREEN, () => "Authorization=secret", fetchFn);
+  const gippo = new SiteApi(GIPPO, () => "secret", fetchFn);
+  await green.call("GET", "https://sort.diginetica.net/search", { guest: true });
+  await green.call("GET", "products", { guest: true });
+  await gippo.call("GET", "guest/shop/products", { guest: true });
+  assert.doesNotMatch(JSON.stringify(seen), /secret/);
+  await assert.rejects(green.call("GET", "https://sort.diginetica.net/search"), /login for https:\/\/sort/);
+  await green.call("GET", "users/me");
+  await gippo.call("GET", "self");
+  assert.deepEqual(seen.slice(3).map((s) => [s.host, s.headers.Cookie, s.headers.Authorization]), [
+    ["green-dostavka.by", "Authorization=secret", undefined],
+    ["app.willesden.by", undefined, "Bearer secret"],
+  ]);
+});
+
+test("each kind of bad answer has its own error", async () => {
+  const call = (body: string, status: number) => new SiteApi(GIPPO, () => "t", answer(body, status)).call("GET", "self");
+  await assert.rejects(call("{}", 401), LoginRequired);
+  await assert.rejects(call("<html>check</html>", 200), Blocked);
+  await assert.rejects(call("<html>check</html>", 401), Blocked);
+  await assert.rejects(call("{}", 429), Blocked);
+  await assert.rejects(call("<html>bad gateway</html>", 502), (e) => e instanceof Unreachable && !(e instanceof Blocked));
+  await assert.rejects(call("oops", 200), SiteChanged);
+  await assert.rejects(call(JSON.stringify({ message: "Нет товара\u0007" }), 404), (e) => e instanceof ShopError && e.http === 404 && e.siteMessage === "Нет товара");
+  await assert.rejects(new SiteApi(GIPPO, () => undefined, answer("{}")).call("GET", "self"), LoginRequired);
+});
+
+test("nothing is sent after the time of the call has ended", async () => {
+  let sent = 0;
+  const api = new SiteApi(GIPPO, () => "t", (async () => (sent++, new Response("{}"))) as unknown as typeof fetch);
+  await assert.rejects(api.call("GET", "self", { signal: AbortSignal.abort() }), NotAttempted);
+  assert.equal(sent, 0);
+});
