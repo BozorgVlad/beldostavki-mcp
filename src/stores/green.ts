@@ -172,7 +172,13 @@ export class Green implements Store {
 
   async product(id: string, signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    const p = await this.api.call<RawProduct>("GET", `products/${id}`, { query: { storeId: ctx.storeId }, guest: true, signal });
+    let p: RawProduct;
+    try {
+      p = await this.api.call<RawProduct>("GET", `products/${id}`, { query: { storeId: ctx.storeId }, guest: true, signal });
+    } catch (e) {
+      if (e instanceof ShopError && e.http === 404) throw new ShopError("Green has no such product. Take the id from search_products.", 404);
+      throw e;
+    }
     if (typeof p?.title !== "string") throw new SiteChanged("green", "no title");
     return {
       product: toProduct(p),
@@ -236,7 +242,7 @@ export class Green implements Store {
     if (!user) throw new LoginRequired("green");
     const saved = list("green", await this.api.call<RawAddress[]>("GET", "users/me/delivery-addresses", { signal }), "addresses");
     // The active address in the profile has no flat; the saved list has.
-    const active = !isPickup(user) && user.deliveryAddress ? (saved.find((a) => a.id === user.deliveryAddressId) ?? user.deliveryAddress) : undefined;
+    const active = !isPickup(user) && user.deliveryAddress ? (saved.find((a) => a.id === user.deliveryAddressId) ?? { ...user.deliveryAddress, id: user.deliveryAddressId ?? user.deliveryAddress.id }) : undefined;
     return {
       type: isPickup(user) ? "pickup" : !user.deliveryAddress ? "not chosen" : user.deliveryTypeId === "express" ? "express" : "delivery",
       active: active ? addressView(active) : null,

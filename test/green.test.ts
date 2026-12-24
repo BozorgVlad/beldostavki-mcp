@@ -129,7 +129,7 @@ test("without a login or an address, search says whose prices these are", async 
   assert.match((await fakeSite({ address: false }).shop.search(["товар"], options)).note!, /address/);
 });
 
-test("the cart keeps bags apart, admits missing prices and hides the address", async () => {
+test("the cart keeps bags apart and hides the address", async () => {
   const cart = await fakeSite().shop.cart();
   assert.deepEqual(cart.items.map((i) => [i.id, i.quantity, i.sum]), [["1", 1, 2.5]]);
   assert.deepEqual(cart.bags, [{ name: "Пакет-майка (39/9,5-60,23мкм) белый", quantity: 1, sum: 0.29 }]);
@@ -154,4 +154,38 @@ test("the address tool hides the intercom code", async () => {
 test("a failed zone lookup is an error, not a quiet switch to another store", async () => {
   const { shop } = fakeSite({ intercept: (r) => { if (r.startsWith("GET zones")) throw new Error("reset"); return undefined; } });
   await assert.rejects(shop.search(["товар"], options), Unreachable);
+});
+
+test("a cart with an unknown price has no total", async () => {
+  const { shop } = fakeSite({ intercept: (r, site) => { if (r === "GET carts/") site.cart = [{ productId: 1, quantity: 1 }, { productId: 7, quantity: 1 }]; return undefined; } });
+  const cart = await shop.cart();
+  assert.equal(cart.goodsTotal, undefined);
+  assert.match(cart.note!, /no total/);
+});
+
+test("a card gives the limit in packs, and a missing product is said plainly", async () => {
+  const { shop } = fakeSite({
+    intercept: (r) =>
+      r === "GET products/5" ? json(product(5, { unit: "weight", weightStep: 1500, limitInOrder: 4500 })) : r === "GET products/3" ? json(product(3, { limitInOrder: 5 })) : undefined,
+  });
+  assert.equal((await shop.product("5")).product.maxQuantity, 3);
+  assert.equal((await shop.product("3")).product.maxQuantity, 5);
+  await assert.rejects(shop.product("404"), /no such product/);
+});
+
+test("pickup uses its own store, an address outside the zones keeps the saved one", async () => {
+  const pickup = fakeSite({ user: { deliveryTypeId: "take_away", pickUpStoreId: 21 }, zoneStore: 2 });
+  const view = await pickup.shop.deliveryAddress!();
+  assert.deepEqual([view.type, view.active, view.store], ["pickup", null, "пр. Партизанский 182"]);
+  await pickup.shop.search(["товар"], options);
+  assert.equal(pickup.seen.find((s) => s.path === "products")!.query.get("storeId"), "21");
+
+  const outside = fakeSite({ zoneStore: null });
+  await outside.shop.search(["товар"], options);
+  assert.equal(outside.seen.find((s) => s.path === "products")!.query.get("storeId"), "2");
+});
+
+test("an active address missing from the saved list still has its id", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([]) : undefined) });
+  assert.equal((await shop.deliveryAddress!()).active!.id, "7");
 });
