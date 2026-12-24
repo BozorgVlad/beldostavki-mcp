@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
 import { compareBasket } from "./basket.js";
+import { setAddress, updateCart } from "./cart.js";
 import { MATCHES } from "./compare.js";
 import { type Failure, failure, ShopError } from "./errors.js";
 import { LoginAttempt } from "./login/attempt.js";
@@ -16,7 +17,7 @@ import { LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from
 import { cardView, searchText } from "./stores/view.js";
 import { within } from "./time.js";
 
-/** Some clients give up after a minute: no request starts after this, and one request takes at most 10 seconds. */
+/** Some clients give up after a minute: no reading request starts after this, and one request takes at most 10 seconds. */
 const READ_MS = 45_000;
 /** Before the 30 seconds of waiting for a login, so that both fit into a minute. */
 const SIGNED_IN_MS = 15_000;
@@ -73,6 +74,8 @@ function createServer(enabled: StoreName[]) {
   const evroopt = when("edostavka", " Evroopt (Евроопт) is the store edostavka.");
   const byPrice = enabled.filter((s) => s !== "gippo").join(" and ");
   const read = { readOnlyHint: true, openWorldHint: true };
+  // A final amount or an address can be set twice without harm.
+  const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 
   const server = new McpServer(
     { name: "beldostavki", version: "0.1.0" },
@@ -90,7 +93,7 @@ function createServer(enabled: StoreName[]) {
       title: "Search products",
       description:
         `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. No login is needed. ` +
-        "The answer is a table for each store, an empty cell means nothing special. price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
+        "The answer has one table per store. price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
         "unitPrice compares pack sizes. total is how many the store found; use limit and page for more. " +
         "Search is loose, so check that a product is what was asked. " +
         when("edostavka", "sort rating or popular works in edostavka. ") +
@@ -119,7 +122,7 @@ function createServer(enabled: StoreName[]) {
       description:
         "Ingredients, nutrition, storage, stock and link of one product." +
         when("edostavka", " In edostavka also reviews: mention how many there are and any complaints."),
-      inputSchema: z.object({ store, id: z.string().min(1).max(50).describe("id from search_products of the same store") }),
+      inputSchema: z.object({ store, id: z.string().describe("id from search_products of the same store") }),
       annotations: read,
     },
     ({ store: name, id }, ctx) =>
@@ -144,14 +147,14 @@ function createServer(enabled: StoreName[]) {
           "candidates are not counted: pick one and call again, or leave the item out. Only an empty candidates list means that nothing similar was found. " +
           "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
           "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
-          "Totals are without bags and delivery; delivery null means unknown, minOrder lists the minimums of different time slots. Nothing is put into a cart.",
+          "Totals are without bags and delivery; delivery is as in get_cart. To put the picks into a cart, use update_cart.",
         inputSchema: z.object({
           items: z
             .array(
               z.object({
                 name: z.string().trim().min(1).max(100).describe("What the user wants, for example 'молоко 2,5%'"),
                 picks: z
-                  .array(z.object({ store, id: z.string().min(1).max(50), quantity: z.number().int().min(1).max(999).describe("Pieces, or packs of weighed goods"), match: z.enum(MATCHES) }))
+                  .array(z.object({ store, id: z.string(), quantity: z.number().int().min(1).max(999).describe("Pieces, or packs of weighed goods"), match: z.enum(MATCHES) }))
                   .min(1)
                   .max(enabled.length),
               }),
@@ -186,13 +189,33 @@ function createServer(enabled: StoreName[]) {
   );
 
   server.registerTool(
+    "update_cart",
+    {
+      title: "Change a cart",
+      description:
+        "Sets the final quantity of products in the cart of one store: 0 removes, everything else in the cart stays. Use it only when the user wants that, with all products in one call. " +
+        "done is what the cart really holds now. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
+        "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
+        "goodsTotal includes the otherItems that were not in this call. The user checks out at cartUrl.",
+      inputSchema: z.object({
+        store,
+        items: z
+          .array(z.object({ id: z.string(), quantity: z.number().int().min(0).max(999).describe("Pieces, or packs of weighed goods") }))
+          .min(1)
+          .max(50),
+      }),
+      annotations: write,
+    },
+    ({ store: name, items }, ctx) => askOne(() => updateCart(name, shops[name], items, ctx.mcpReq.signal), (result) => !result.done.length && !result.problems?.some((p) => p.status === "adjusted")),
+  );
+
+  server.registerTool(
     "get_orders",
     {
       title: "Past orders",
       description:
         "Products of the last orders, to learn what the user usually buys. quantity is in the units of get_cart. Cancelled orders are not purchases. " +
-        when("edostavka", "edostavka does not say which orders were cancelled. ") +
-        "If something is not there, ask instead of guessing.",
+        when("edostavka", "edostavka does not say which orders were cancelled."),
       inputSchema: z.object({ stores, last: z.number().int().min(1).max(8).default(3).describe("Orders per store") }),
       annotations: read,
     },
@@ -232,6 +255,18 @@ function createServer(enabled: StoreName[]) {
         annotations: read,
       },
       ({ store: name }, ctx) => askOne(async () => ({ store: name, ...(await shops[name].deliveryAddress(inTime(ctx.mcpReq.signal))) })),
+    );
+    server.registerTool(
+      "set_delivery_address",
+      {
+        title: "Change the delivery address",
+        description:
+          "Switches one store to another saved address, only when the user asks. New ones are added by the user on the site. " +
+          "Prices and stock change too: tell the user about cartChanges and goodsTotal.",
+        inputSchema: z.object({ store: z.enum(withAddress), savedId: z.string().describe("id from saved in get_delivery_address") }),
+        annotations: write,
+      },
+      ({ store: name, savedId }, ctx) => askOne(() => setAddress(name, shops[name], savedId, ctx.mcpReq.signal)),
     );
   }
   return server;

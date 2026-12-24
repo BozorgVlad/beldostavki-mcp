@@ -43,14 +43,16 @@ test("--stores limits the stores and refuses unknown names", () => {
   assert.throws(() => parseStores(["--stores"]), /argument missing/);
 });
 
-test("the server offers the reading tools with plain schemas", { timeout: 20_000 }, () =>
+test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =>
   withServer([], async (request) => {
     const { tools } = await request("tools/list", {});
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products"]);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products", "set_delivery_address", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
-    assert.ok(tools.filter((t: any) => t.name !== "login").every((t: any) => t.annotations.readOnlyHint));
-    // The definitions are in the context of every conversation.
-    assert.ok(JSON.stringify(tools).length < 8_000, `${JSON.stringify(tools).length} characters`);
+    // So that a client can allow reading without asking, and ask before each change.
+    assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["update_cart", true], ["login", false], ["set_delivery_address", true]]);
+    // These parts of a definition are in the context of every conversation.
+    const size = JSON.stringify(tools.map(({ name, description, inputSchema }: any) => ({ name, description, inputSchema }))).length;
+    assert.ok(size < 8_000, `${size} characters`);
 
     const cart = await request("tools/call", { name: "get_cart", arguments: {} });
     assert.equal(cart.isError, true);
@@ -61,6 +63,12 @@ test("the server offers the reading tools with plain schemas", { timeout: 20_000
     assert.equal(wrong.isError, true);
     assert.match(wrong.content[0].text, /not an id of gippo/);
 
+    // Nobody is signed in here, so nothing can be written.
+    const update = async (items: object[]) => request("tools/call", { name: "update_cart", arguments: { store: "gippo", items } });
+    const refused = await update([{ id: "994675c5-ee2e-48f8-9678-be6f27d280f8", quantity: 1 }]);
+    assert.deepEqual([refused.isError, JSON.parse(refused.content[0].text).status], [true, "login_required"]);
+    assert.match((await update([{ id: "149747", quantity: 1 }])).content[0].text, /not an id of gippo/);
+
     const picks = [{ store: "gippo", id: "149747", quantity: 1, match: "exact" }];
     const basket = await request("tools/call", { name: "compare_basket", arguments: { items: [{ name: "молоко", picks }] } });
     assert.equal(basket.isError, true);
@@ -70,7 +78,7 @@ test("the server offers the reading tools with plain schemas", { timeout: 20_000
 test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>
   withServer(["--stores", "edostavka"], async (request) => {
     const { tools } = await request("tools/list", {});
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products"]);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /gippo|green/i);
   }));
 

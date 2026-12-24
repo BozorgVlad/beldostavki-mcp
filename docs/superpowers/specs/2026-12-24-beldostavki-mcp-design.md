@@ -55,6 +55,8 @@ The server does not cut the number of products to save tokens. The agent chooses
 
 A long list across three stores can exceed the result size Claude Code accepts by default, so `search_products` declares a higher limit with `anthropic/maxResultSizeChars`.
 
+The answer of `search_products` is text, not JSON: one table per store, with the field names in its first line and a heading for each query. Every other answer is JSON. Measured on 139 products: 8,023 tokens instead of 11,502. Two models answered 19 questions about each format without a mistake.
+
 Search needs no login. The tool description says not to call `login` just to search. Without a login or an address, prices come from the store's default location and the response carries a note.
 
 ### Sorting and ratings
@@ -83,7 +85,7 @@ Every field must help choose a product or prevent a mistake. Empty values are om
 | Product card | everything useful: link, stock, ingredients, nutrition, storage, reviews | the site's internal fields |
 | Cart | `id`, `name`, `quantity`, `sum`, `size`, `unitPrice`, `available: false`, totals, delivery terms, `cartUrl` | other product card fields, the user's address |
 | Orders | `date`, `kind`, `status`, products with `id`, `name` and `quantity` in cart units | receiver, address, phone |
-| `update_cart` | requested products, any other line that changed, `status`, `reason`, new total, `cartUrl`, warnings | the full cart |
+| `update_cart` | `done` and `problems` for the requested products, `otherChanges`, the number of `otherItems`, new total, delivery terms, `cartUrl`, warnings | the full cart |
 
 The store name and notes appear once per store, not on every product.
 
@@ -91,7 +93,9 @@ The store name and notes appear once per store, not on every product.
 
 The user's address is returned only by the address tools. `last` in `get_orders` is 1 to 8 per store, 3 by default. Green also includes in-store purchases made with its card, marked in `kind`. Cancelled orders keep their status, so they are not taken for purchases.
 
-Guideline: at most 80 tokens per product on average in search results. The old servers use about 150 for Gippo and 80 for Green; the trimmed format measured 68 and 41. A test checks the field set and the response size.
+Guideline: at most 80 tokens per product on average in search results. The old servers use about 150 for Gippo and 80 for Green. The table takes 58 on average over the three stores. A test checks the field set and the table.
+
+Names, descriptions and input schemas of all tools together stay under 8,000 characters, because they are in the context of every conversation. A test checks this.
 
 ## Units
 
@@ -205,26 +209,33 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 ## Cart
 
 - `update_cart` sets the final quantity. 0 removes the product. Other products are left alone.
-- Additions are written before removals. If an addition fails, removals are skipped, so a failed swap does not lose the old product.
+- Each product to add is looked up first. What cannot be ordered is not sent. More than the store allows is cut to its limit and reported as `adjusted`. A quantity below the minimum or between two steps is refused.
+- What the cart already holds is not sent again, so repeating a call is cheap and safe.
+- Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough.
+- `done` lists what the cart holds as asked. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
-- Statuses: `ok`, `adjusted`, `failed`, `unknown` and `not_attempted`.
+- Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`.
+- Before a change Edostavka is asked for the account again, not from memory. Without a clear answer nothing is written.
+- If the cart cannot be read after a write, the whole answer is `unknown` and tells the agent to call `get_cart` first.
 - A write that timed out is `unknown` unless the cart already shows the wanted quantity. It is never repeated.
 - A product kept in the cart but out of stock is reported as unavailable, not as a plain `ok`.
 - The Green warning that the browser may overwrite the cart is kept.
-- Bags are listed separately, cannot be edited and are left out of past orders. Green's write must still send them, because it replaces the whole cart.
-- An address change is verified against the requested id. The response lists cart products that became unavailable.
+- Bags are listed separately with their ids, cannot be edited and are left out of past orders. Green's write must still send them, because it replaces the whole cart.
+- An address change is verified against the requested id. The response lists the cart lines that changed or ran out, and the total before and after. The active address is not sent again. If only the cart cannot be read afterwards, the answer still has the new address, with a note.
 
-**Lock.** Claude, Pi and T3 each start their own server process. Green replaces the whole cart on every write, so two writes at once can lose products; the review reproduced this. The server holds a Windows named pipe, `\\.\pipe\beldostavki-mcp-<store>`, while it changes a cart or an address or saves a login. A second process cannot open the same pipe, and Windows releases it if the owner dies. Another process waits up to 5 seconds, then answers `busy` with nothing written. On other systems version 1 has no lock between processes, and the README says so. The lock cannot stop the user's own browser or phone.
+**Lock.** Claude, Pi and T3 each start their own server process. Green replaces the whole cart on every write, so two writes at once can lose products; the review reproduced this. The server holds a Windows named pipe, `\\.\pipe\beldostavki-mcp-<store>`, while it changes a cart or an address or saves a login. A second process cannot open the same pipe, and Windows releases it if the owner dies. Another process waits up to 15 seconds, then answers `busy` with nothing written. Calls within one process wait in the same way, because agents send several at once. On other systems version 1 has no lock between processes, and the README says so. The lock cannot stop the user's own browser or phone.
 
-The saved login is read once per operation, so a login in another client cannot split one update across two accounts.
+A login is saved under the same lock, so a login in another client cannot split one update across two accounts.
 
 ## Time budget
 
 Requests to one store run one at a time, and some clients give up after about 60 seconds. Adding 50 new products to Gippo takes 152 requests, so a call must be able to stop cleanly.
 
 - Every call has 55 seconds, including the wait for the lock. One request has 10.
+- A time limit is a timer of its own. `AbortSignal.timeout` inside `AbortSignal.any` is not used: Node.js 22 can collect it as garbage, and the limit never comes.
 - Reads start no request after 45 seconds.
-- Writes start none after 35, then the cart is checked.
+- Writes start none after 35, then the cart is checked. The check starts no request after 48.
+- Looking up the products to add takes at most 15 of these, so a slow store still gets the products it has answered for.
 - Queries and items that were not reached are returned as `not_attempted`.
 
 ## Failures
@@ -278,6 +289,7 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/stores/shared.ts` | helpers that keep the three stores alike |
 | `src/stores/view.ts` | which product fields the model sees |
 | `src/basket.ts` | `compare_basket`: prices the picks, looks for the missing ones, puts the answer together |
+| `src/cart.ts` | `update_cart` and `set_delivery_address`: checks, order of writes, report |
 | `src/compare.ts` | lines, totals, common totals and the split, no network |
 | `src/size.ts` | size and pack parsing |
 | `src/match.ts` | brand and size rules |
@@ -285,6 +297,7 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/login/` | login page for Gippo and Green, browser window for Edostavka |
 | `src/session.ts` | saved logins |
 | `src/lock.ts` | lock between processes |
+| `src/time.ts` | time limits |
 | `src/errors.ts` | errors the model can act on |
 
 Saved logins stay where they are (`~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`), so nobody has to sign in again.
