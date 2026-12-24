@@ -576,7 +576,7 @@ git add src test && git commit -m "feat: read the saved logins of all three stor
 **Interfaces:**
 - Consumes: Task 1 types and errors, `sessions` from Task 2.
 - Produces:
-  - `round2(n)`, `round3(n)`, `text(value, max?)`, `clean(value, max?)`, `day(value)`, `list(store, value, name)`, `eachQuery(queries, one)`;
+  - `round2(n)`, `round3(n)`, `clean(value, max?)`, `day(value)`, `list(store, value, name)`, `eachQuery(queries, one)`;
   - `searchView(p)`, `cardView(p)`, `cartLine(p, quantity, sum)`;
   - `class SiteApi { constructor(site: Site, getSession?, fetchFn?); call<T>(method, path, options?): Promise<T> }`, `GIPPO`, `GREEN`.
 
