@@ -14,6 +14,7 @@ import { Gippo } from "./stores/gippo.js";
 import { Green } from "./stores/green.js";
 import { LABEL, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchView } from "./stores/view.js";
+import { within } from "./time.js";
 
 /** Some clients give up after a minute: no request starts after this, and one request takes at most 10 seconds. */
 const READ_MS = 45_000;
@@ -30,7 +31,7 @@ const attempts: Record<StoreName, LoginAttempt> = {
 };
 
 const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], ...(isError ? { isError } : {}) });
-const inTime = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
+const inTime = (signal: AbortSignal) => within(READ_MS, signal);
 
 /** A call fails only if no store answered. */
 const noneOk = (stores: Record<string, { status: string }>) => Object.values(stores).every((s) => s.status !== "ok");

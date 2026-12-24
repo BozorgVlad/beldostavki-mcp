@@ -4,6 +4,7 @@ import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createMemory, type Memory, type Same } from "./remembered.js";
 import type { Outcome, Product, Store, StoreName } from "./stores/types.js";
 import { searchView } from "./stores/view.js";
+import { within } from "./time.js";
 
 export interface StorePick { store: StoreName; id: string; quantity: number; match: Match }
 export interface Item { name: string; picks: StorePick[] }
@@ -72,7 +73,7 @@ async function ask<T>(side: Side, count: number, work: () => Promise<Outcome<T>[
 /** Prices the picks of one store. `known` collects the products for the other stores. */
 async function priced(store: StoreName, shop: Store, items: Item[], known: Map<StorePick, Product>, signal: AbortSignal, pricingMs: number): Promise<Side> {
   const picks = items.flatMap(({ name, picks }) => picks.filter((p) => p.store === store).map((pick) => ({ item: name, pick })));
-  const { products, note } = await shop.products(picks.map(({ pick }) => pick.id), AbortSignal.any([signal, AbortSignal.timeout(pricingMs)]));
+  const { products, note } = await shop.products(picks.map(({ pick }) => pick.id), within(pricingMs, signal));
   const errors = errorsOf(products);
   const stopped = errors.find((e) => e instanceof Unreachable);
   // One broken product is not a broken store, but a store that gave nothing before it stopped has failed.
