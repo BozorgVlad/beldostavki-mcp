@@ -46,7 +46,7 @@ test("--stores limits the stores and refuses unknown names", () => {
 test("the server offers the reading tools with plain schemas", { timeout: 20_000 }, () =>
   withServer([], async (request) => {
     const { tools } = await request("tools/list", {});
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products"]);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products"]);
     assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
     assert.ok(tools.filter((t: any) => t.name !== "login").every((t: any) => t.annotations.readOnlyHint));
     // The definitions are in the context of every conversation.
@@ -60,6 +60,11 @@ test("the server offers the reading tools with plain schemas", { timeout: 20_000
     const wrong = await request("tools/call", { name: "get_product", arguments: { store: "gippo", id: "149747" } });
     assert.equal(wrong.isError, true);
     assert.match(wrong.content[0].text, /not an id of gippo/);
+
+    const picks = [{ store: "gippo", id: "149747", quantity: 1, match: "exact" }];
+    const basket = await request("tools/call", { name: "compare_basket", arguments: { items: [{ name: "молоко", picks }] } });
+    assert.equal(basket.isError, true);
+    assert.match(basket.content[0].text, /not an id of gippo/);
   }));
 
 test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>

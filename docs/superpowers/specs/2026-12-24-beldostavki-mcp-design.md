@@ -136,16 +136,17 @@ The server reports numbers and never names a winner. The agent explains the resu
 
 For each store:
 
-- `lines`: `id`, `quantity`, `match`, `sum`, and the total weight or volume if known;
-- `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs;
+- `lines`: `item`, `id`, `quantity`, `match`, `sum`, and the total weight or volume in `amount` if known;
+- `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;
-- `notPicked` items with their `candidates`, `unavailable` and `notAttempted` items, as separate lists;
-- `delivery`: only what the store itself supplied, otherwise `null`.
+- `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
+- as separate lists: `notPicked` items with their `candidates` (an empty list means that nothing similar was found) or with the reason why they were not looked for; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
+- `delivery`: only what the store itself supplied, otherwise `null`. Gippo's zero price is left out: it may only mean that the current cart is large enough.
 
 For the whole call:
 
-- `commonTotal` per store, over only the items priced in every store that answered. Failed stores are left out and named;
-- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. On goods alone a split can never cost more than one store, so the response says how many deliveries it needs.
+- `common`: totals per store over only the items priced in every store that has any lines, and the names of the items left out;
+- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. At equal prices an item joins a store that is needed anyway. The response says how many deliveries the split needs. Its total can exceed that of one store: a cheaper kilogram may come in a larger pack, and a cheap substitute is skipped.
 
 Bags are never part of goods totals.
 
@@ -155,14 +156,15 @@ If an item has no pick in one of the requested `stores`, the server looks for th
 
 1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
 2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
-3. **Candidates by attributes.** One search in the target store, filtered by brand, size and fat percentage. Up to 3 products are returned in `candidates` with `id`, `name`, `size` and `price`. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
+3. **Candidates by attributes.** One search in the target store, filtered by brand, size and fat percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
 
-The first two are priced like a pick, with the same number of packs. The lookups run after the picks are priced and stop when the time budget ends. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
+The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
 
 **Barcode rules**
 
 - A match counts only if the barcode on the found product is equal. Green's search corrects queries and can return something else.
-- Only codes of 8, 12, 13 or 14 digits are used. In-store codes (13 digits starting with 2) are not.
+- Only codes of 8, 12, 13 or 14 digits are used. In-store codes are not: 13 digits starting with 2, and 8 digits starting with 0 or 2.
+- Goods sold by weight never match a piece.
 
 **Attribute rules**
 
@@ -176,9 +178,13 @@ The first two are priced like a pick, with the same number of packs. The lookups
 
 - When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
 - A pair is not saved if the sizes or percentages are known and differ, or if a product is sold by weight.
+- Pairs that share a product are joined. A joined product counts only if its size and percentage do not contradict the picked one.
 - A later `exact` pick replaces the old one. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
 
 **Why it works this way (measured 2026-12-24)**
+
+- Of 121 products sold in both Gippo and Green, the right one passed the attribute rules for 91. In the order of the store's search it came first 42 times and was among the first three 75 times; ordered by shared words, 80 and 90 times.
+- Prices of 50 picks: Green 2 seconds in one request, Gippo about 8 seconds with one card each. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped. Gippo and Green read their prices again.
 
 - Edostavka has no barcode. None was found in three live product cards, and its search returned nothing for four barcodes taken from Gippo.
 - In a sample of 60 Green products, 23 were found in Gippo by barcode.
@@ -232,7 +238,7 @@ Stores answer independently and in parallel. A store's status is `ok`, `login_re
 - After a block the server leaves the site alone for one hour, then tries once. The time is kept in `~/.edostavka-mcp/blocked-until`, so all clients wait together, and the response says when the pause ends.
 - An HTML 403 on a saved login can also mean that the login expired. The server then asks for a profile as a guest: if guests are served, the answer is `login_required`; if not, it is a block.
 - Requests start at least 0.5 seconds apart in each server process. A refused login is skipped by searches for 5 minutes, not tried for every query, and is used again as soon as it works.
-- A repeated identical search is answered from memory for 5 minutes. The cache is dropped after a login. Carts and product cards are never cached.
+- A repeated identical search is answered from memory for 5 minutes. The cache is dropped after a login. Cards read by `compare_basket` are cached too. Carts and the cards of `get_product` are never cached.
 
 A missing or malformed required field (id, quantity, unit, price, total) is an error, not a zero.
 
@@ -271,9 +277,11 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/stores/edostavka-api.ts`, `edostavka-pause.ts` | HTTP client of Edostavka: guest session, pacing, cache, pause after a block |
 | `src/stores/shared.ts` | helpers that keep the three stores alike |
 | `src/stores/view.ts` | which product fields the model sees |
-| `src/compare.ts` | comparison logic, no network |
+| `src/basket.ts` | `compare_basket`: prices the picks, looks for the missing ones, puts the answer together |
+| `src/compare.ts` | lines, totals, common totals and the split, no network |
 | `src/size.ts` | size and pack parsing |
-| `src/match.ts` | barcode, brand and size rules, remembered pairs |
+| `src/match.ts` | brand and size rules |
+| `src/remembered.ts` | remembered pairs and their file |
 | `src/login/` | login page for Gippo and Green, browser window for Edostavka |
 | `src/session.ts` | saved logins |
 | `src/lock.ts` | lock between processes |

@@ -2,6 +2,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
+import { compareBasket } from "./basket.js";
+import { MATCHES } from "./compare.js";
 import { failure, ShopError } from "./errors.js";
 import { LoginAttempt } from "./login/attempt.js";
 import { loginEdostavka, removeOldProfiles } from "./login/edostavka.js";
@@ -30,10 +32,14 @@ const attempts: Record<StoreName, LoginAttempt> = {
 const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], ...(isError ? { isError } : {}) });
 const inTime = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(READ_MS)]);
 
-/** One store. */
-async function askOne(work: () => Promise<object>) {
+/** A call fails only if no store answered. */
+const noneOk = (stores: Record<string, { status: string }>) => Object.values(stores).every((s) => s.status !== "ok");
+
+/** One answer of one store, or of a comparison. */
+async function askOne<T extends object>(work: () => Promise<T>, failed: (result: T) => boolean = () => false) {
   try {
-    return answer(await work());
+    const result = await work();
+    return answer(result, failed(result));
   } catch (e) {
     return answer(failure(e), true);
   }
@@ -52,7 +58,7 @@ async function askAll(names: StoreName[], work: (shop: Store) => Promise<object>
       }),
     ),
   );
-  return answer({ stores }, Object.values(stores).every((s) => s.status !== "ok"));
+  return answer({ stores }, noneOk(stores));
 }
 
 function createServer(enabled: StoreName[]) {
@@ -125,6 +131,47 @@ function createServer(enabled: StoreName[]) {
         return { store: name, ...cardView(product), ...details, note };
       }),
   );
+
+  // Nothing to compare with one store.
+  if (enabled.length > 1) {
+    server.registerTool(
+      "compare_basket",
+      {
+        title: "Compare a shopping list",
+        description:
+          "Prices one shopping list in several stores. First find products with search_products, then pass at most one pick per store for each item, with amounts that are alike. " +
+          "match is exact only when brand, variety and size all agree; exact picks are remembered for the next time. " +
+          "For an item without a pick in a store the server looks there itself, except for weighed goods and goods without a brand or size. " +
+          "source remembered or barcode means found and counted: check its name, and if it is wrong, pass your own pick. " +
+          "candidates are not counted: pick one and call again, or leave the item out. Only an empty candidates list means that nothing similar was found. " +
+          "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
+          "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
+          "Totals are without bags and delivery; delivery null means unknown, minOrder lists the minimums of different time slots. Nothing is put into a cart.",
+        inputSchema: z.object({
+          items: z
+            .array(
+              z.object({
+                name: z.string().trim().min(1).max(100).describe("What the user wants, for example 'молоко 2,5%'"),
+                picks: z
+                  .array(z.object({ store, id: z.string().min(1).max(50), quantity: z.number().int().min(1).max(999).describe("Pieces, or packs of weighed goods"), match: z.enum(MATCHES) }))
+                  .min(1)
+                  .max(enabled.length),
+              }),
+            )
+            .min(1)
+            .max(50),
+          stores,
+        }),
+        annotations: read,
+        _meta: { "anthropic/maxResultSizeChars": 300_000 },
+      },
+      ({ items, stores: list }, ctx) =>
+        askOne(
+          () => compareBasket(new Map(chosen(list).map((s) => [s, shops[s]])), items, inTime(ctx.mcpReq.signal)),
+          (result) => noneOk(result.stores),
+        ),
+    );
+  }
 
   server.registerTool(
     "get_cart",

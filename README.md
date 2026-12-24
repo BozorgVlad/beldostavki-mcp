@@ -6,7 +6,7 @@ This is an unofficial project. The stores do not support it and can change their
 
 ## Status
 
-Reading works. Comparing baskets and changing carts are planned; until then change carts with the separate servers.
+Reading and comparing work. Changing carts is planned; until then change carts with the separate servers.
 
 ## Install
 
@@ -32,6 +32,7 @@ claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src
 |---|---|
 | `search_products` | searches one or more stores, up to 20 queries per call |
 | `get_product` | ingredients, nutrition, stock, reviews (Edostavka) |
+| `compare_basket` | prices one shopping list in several stores; not offered with a single store |
 | `get_cart` | carts with totals and known delivery terms |
 | `get_orders` | products of past orders |
 | `login` | opens a window where you sign in yourself |
@@ -42,6 +43,14 @@ claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src
 Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is not found, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
 
 Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside.
+
+## Comparing a list
+
+The agent finds products with `search_products` and passes its picks to `compare_basket`. The answer has the lines and totals of each store, totals over the items found in every store, the cheapest split, and the delivery terms the stores report. It names no winner.
+
+For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then it offers up to three similar products, which are never counted.
+
+Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file.
 
 ## When Edostavka stops answering
 
