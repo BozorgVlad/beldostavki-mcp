@@ -67,6 +67,11 @@ function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, 
         return json({ items: u.searchParams.getAll("ids[]").map(Number).filter((id) => catalog[id]).map((id) => catalog[id]) });
       case "GET carts/":
         return json({ id: 5, cartProducts: site.cart });
+      case "PUT carts/5/products":
+        site.cart = body.products;
+        return json({});
+      case "PATCH users/me":
+        return json({});
       case "GET carts/5/products":
         return json(site.cart.map((l) => catalog[l.productId]).filter(Boolean));
       case "GET orders":
@@ -80,7 +85,7 @@ function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, 
   }) as unknown as typeof fetch;
 
   const shop = new Green(new SiteApi(GREEN, () => (signedIn ? "Authorization=user" : undefined), fetchFn));
-  return { shop, seen };
+  return { shop, seen, site, writes: () => seen.filter((s) => s.method !== "GET") };
 }
 
 const options = { limit: 5, page: 1, sort: "relevance" as const };
@@ -124,7 +129,7 @@ test("without a login or an address, search says whose prices these are", async 
 test("the cart keeps bags apart and hides the address", async () => {
   const cart = await fakeSite().shop.cart();
   assert.deepEqual(cart.items.map((i) => [i.id, i.quantity, i.sum]), [["1", 1, 2.5]]);
-  assert.deepEqual(cart.bags, [{ name: "Пакет-майка (39/9,5-60,23мкм) белый", quantity: 1, sum: 0.29 }]);
+  assert.deepEqual(cart.bags, [{ id: "99", name: "Пакет-майка (39/9,5-60,23мкм) белый", quantity: 1, sum: 0.29 }]);
   assert.equal(cart.goodsTotal, 2.5);
   assert.equal(cart.delivery, null);
   assert.doesNotMatch(JSON.stringify(cart), /улица/);
@@ -249,4 +254,44 @@ test("barcodes come from the card, and only an equal one counts", async () => {
   assert.deepEqual(await shop.barcodes(["1"]), [{ value: ["4810000000011", "4810000000028"] }]);
   const outcomes = await shop.byBarcode([["4810000000028"], ["4810000000035"]]);
   assert.deepEqual(outcomes.map((o) => ("error" in o ? o.error : o.value?.id)), ["1", undefined]);
+});
+
+test("a write sends the whole cart with bags, read just before it", async () => {
+  // Another device adds a product after the cart was shown.
+  const { shop, seen, site } = fakeSite();
+  const before = await shop.cart();
+  site.cart.push({ productId: 6, quantity: 3 });
+  const outcomes = await shop.put([{ id: "2", quantity: 2, packKg: 0.9 }, { id: "1", quantity: 5 }], before);
+  assert.deepEqual(outcomes.map((o) => "error" in o), [false, false]);
+  // Packs, not kilograms.
+  assert.deepEqual(site.cart, [{ productId: 1, quantity: 5 }, { productId: 99, quantity: 1 }, { productId: 6, quantity: 3 }, { productId: 2, quantity: 2 }]);
+  assert.deepEqual(seen.slice(-2).map((s) => `${s.method} ${s.path}`), ["GET carts/", "PUT carts/5/products"]);
+  await shop.remove(["1", "6"], before);
+  assert.deepEqual(site.cart.map((l) => l.productId), [99, 2]);
+});
+
+test("a cart that cannot be read whole, or belongs to a placed order, is never written", async () => {
+  for (const answer of [{ id: 5, status: "edit", cartProducts: [] }, { id: 5 }, { id: 5, cartProducts: [{ productId: 1 }] }, { cartProducts: [] }]) {
+    const { shop, writes } = fakeSite({ intercept: (r) => (r === "GET carts/" ? json(answer) : undefined) });
+    const outcomes = await shop.put([{ id: "2", quantity: 1 }, { id: "1", quantity: 1 }], { items: [], cartUrl: "" });
+    assert.deepEqual(outcomes.map((o) => "error" in o), [true, true]);
+    assert.equal(writes().length, 0);
+  }
+});
+
+test("a cart without an address cannot be filled, bags are marked", async () => {
+  assert.equal((await fakeSite({ address: false }).shop.cart()).addressRequired, true);
+  assert.equal((await fakeSite().shop.cart()).addressRequired, undefined);
+  const { products } = await fakeSite().shop.products(["99", "1"]);
+  assert.deepEqual(products.map((o) => "value" in o && o.value.bag), [true, undefined]);
+});
+
+test("an address is chosen with the store of its zone, pickup becomes delivery", async () => {
+  const { shop, writes } = fakeSite({ user: { deliveryTypeId: "take_away", pickUpStoreId: 2 } });
+  await shop.chooseAddress("7");
+  assert.deepEqual(writes().map((s) => [s.path, s.body]), [["users/me", { deliveryAddressId: 7, deliveryTypeId: "courier", pickUpStoreId: 21 }]]);
+  await assert.rejects(shop.chooseAddress("8"), /no saved address/);
+  const express = fakeSite({ user: { deliveryTypeId: "express" } });
+  await express.shop.chooseAddress("7");
+  assert.equal(express.writes()[0]!.body.deliveryTypeId, "express");
 });

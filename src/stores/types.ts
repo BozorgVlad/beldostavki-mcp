@@ -36,6 +36,8 @@ export interface Product {
   rating?: number;
   ratingCount?: number;
   adultsOnly?: true;
+  /** A shopping bag: the store counts them itself. */
+  bag?: true;
   /** Only where the answer of the store has them; never shown to the model. */
   barcodes?: string[];
   available: boolean;
@@ -58,16 +60,22 @@ export interface Cart {
   items: CartLine[];
   /** Goods the store ran out of. They are not in the total. */
   unavailable?: CartLine[];
-  bags?: { name: string; quantity: number; sum?: number | undefined }[];
+  bags?: { id: string; name: string; quantity: number; sum?: number | undefined }[];
   /** Without bags and delivery. */
   goodsTotal?: number;
   /** What the site itself shows, when it shows one. */
   siteTotal?: number;
-  /** Only what the store supplied; null when it supplied nothing. */
-  delivery: object | null;
+  /** Only what the store supplied; null when it supplied nothing, missing when nobody asked. */
+  delivery?: object | null;
   cartUrl: string;
+  /** Nothing can be put into this cart yet. `note` says what to do. */
+  addressRequired?: true;
   note?: string;
 }
+/** The final amount of one product in the cart, above zero, in pieces or packs. */
+export interface Amount { id: string; quantity: number; packKg?: number | undefined }
+export interface Address { id: string | undefined; address?: string | undefined }
+export interface DeliveryAddress { type: string; active: Address | null; saved: Address[]; branch?: string | undefined; note?: string | undefined }
 export interface Order {
   date?: string;
   kind?: string;
@@ -105,8 +113,27 @@ export interface Store {
   barcodes?(ids: string[], signal?: AbortSignal): Promise<Outcome<string[]>[]>;
   /** For each list of codes, the product that has one of them, if the store sells it. Edostavka knows no codes. */
   byBarcode?(codes: string[][], signal?: AbortSignal): Promise<Outcome<Product | undefined>[]>;
-  cart(signal?: AbortSignal): Promise<Cart>;
+  /**
+   * Asking for the delivery terms may cost one more request.
+   * `beforeChange` makes sure that this is the user's own cart, and fails when the store does not say.
+   */
+  cart(signal?: AbortSignal, options?: { delivery?: boolean; beforeChange?: boolean }): Promise<Cart>;
+  /**
+   * Both write, with one outcome for each product. A success only means that the site did not refuse: read the cart
+   * again. The caller holds the lock and has checked the products; `before` is the cart as it is now.
+   */
+  put(amounts: Amount[], before: Cart, signal?: AbortSignal): Promise<Outcome<unknown>[]>;
+  remove(ids: string[], before: Cart, signal?: AbortSignal): Promise<Outcome<unknown>[]>;
+  /** What the user must know before opening the site after a change. */
+  readonly cartWarning?: string;
   /** Delivery terms that do not depend on what is in the cart now; null when the store reports none. */
   delivery(signal?: AbortSignal): Promise<object | null>;
   orders(last: number, signal?: AbortSignal): Promise<Order[]>;
+}
+
+/** Gippo and Green. In Edostavka the user sets the address in the login window. */
+export interface AddressStore extends Store {
+  deliveryAddress(signal?: AbortSignal): Promise<DeliveryAddress>;
+  /** Writes. The caller holds the lock and checks the result. */
+  chooseAddress(savedId: string, signal?: AbortSignal): Promise<void>;
 }

@@ -1,8 +1,8 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
-import type { Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
+import type { Amount, Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
 // Only the fields we use; the site returns many more.
@@ -102,6 +102,9 @@ function reviewsView({ ratings = {}, reviews = [] }: RawReviews = {}) {
 }
 
 const GUEST = "Not signed in: prices and stock are those of the default location.";
+const NO_ADDRESS = "The Edostavka account has no delivery address, so prices and stock are those of the default location. The user can set one in the window that login opens.";
+const UNCHECKED = "The delivery address could not be checked, so prices and stock may be those of the default location.";
+const noteFor = (state: AccountState | undefined) => (state === "ready" ? undefined : state === "no_address" ? NO_ADDRESS : state ? GUEST : UNCHECKED);
 
 export class Edostavka implements Store {
   constructor(private readonly api = new EdostavkaApi()) {}
@@ -145,14 +148,15 @@ export class Edostavka implements Store {
 
   /** Whose prices these are, when not those of the user's address. Asks the site once in a few minutes. */
   async #note(signal?: AbortSignal): Promise<string | undefined> {
-    if (this.api.asGuest) return GUEST;
+    return this.api.asGuest ? GUEST : noteFor(await this.#knownState(signal, true));
+  }
+
+  /** Undefined when the site did not say: the answer that needs it is already known. */
+  async #knownState(signal: AbortSignal | undefined, cache = false): Promise<AccountState | undefined> {
     try {
-      const state = await this.accountState(signal, true);
-      if (state === "ready") return undefined;
-      return state === "signed_out" ? GUEST : "The Edostavka account has no delivery address, so prices and stock are those of the default location. The user can set one in the window that login opens.";
+      return await this.accountState(signal, cache);
     } catch (e) {
-      // The answer itself is already known.
-      if (e instanceof ShopError) return "The delivery address could not be checked, so prices and stock may be those of the default location.";
+      if (e instanceof ShopError) return undefined;
       throw e;
     }
   }
@@ -199,18 +203,27 @@ export class Edostavka implements Store {
     return { product, review };
   }
 
-  async cart(signal?: AbortSignal): Promise<Cart> {
+  async cart(signal?: AbortSignal, { delivery: terms = true, beforeChange = false } = {}): Promise<Cart> {
     const b = await this.api.call<RawBasket>("GET", "basket", { signal });
     const available = list("edostavka", b?.availableItems, "availableItems");
     const unavailable = list("edostavka", b.unavailableItems, "unavailableItems");
+    let state = beforeChange ? await this.accountState(signal) : await this.#knownState(signal, true);
+    if (state !== "ready" && !beforeChange) {
+      // The user may have set the address since, and the prices found before were not for it.
+      const now = await this.#knownState(signal);
+      if (now === "ready") this.forgetSearches();
+      state = now;
+    }
+    // The site has carts for visitors too, but nobody would find that one.
+    if (state === "signed_out") throw new LoginRequired("edostavka");
     const line = (raw: RawProduct, amount: number | null | undefined) => {
       const p = toProduct(raw);
       return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount == null ? undefined : round2(p.price * amount));
     };
-    let delivery: object | null = null;
+    let delivery: object | null | undefined = terms ? null : undefined;
     let note: string | undefined;
     try {
-      delivery = await this.#terms(b.expressDeliveryPrice, signal);
+      if (terms) delivery = await this.#terms(b.expressDeliveryPrice, signal);
     } catch (e) {
       // The cart itself is already known.
       if (!(e instanceof ShopError)) throw e;
@@ -222,8 +235,19 @@ export class Edostavka implements Store {
       goodsTotal: b.basketPrice?.paymentAmount,
       delivery,
       cartUrl: `${EDOSTAVKA_SITE}/cart`,
-      note: [await this.#note(signal), note].filter(Boolean).join(" ") || undefined,
+      addressRequired: state === "no_address" ? true : undefined,
+      note: [noteFor(state), note].filter(Boolean).join(" ") || undefined,
     };
+  }
+
+  async put(amounts: Amount[], _before: Cart, signal?: AbortSignal) {
+    return each(amounts, (a) =>
+      this.api.call("POST", "basket", { body: { productId: Number(a.id), quantityInBasket: siteAmount(a), gtmItemListId: "", gtmItemListName: "" }, signal }),
+    );
+  }
+
+  async remove(ids: string[], _before: Cart, signal?: AbortSignal) {
+    return together(ids, () => this.api.call("DELETE", "basket", { body: { productIds: ids.map(Number) }, signal }));
   }
 
   async delivery(signal?: AbortSignal) {

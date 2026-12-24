@@ -1,8 +1,8 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, realBarcodes, round2 } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
-import type { Cart, CartLine, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
+import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
 
 export const GREEN: Site = {
@@ -65,7 +65,8 @@ interface RawUser {
   pickUpStoreId?: number | null;
 }
 interface RawCartLine { productId: number; quantity: number }
-interface RawCart { id: number; cartProducts?: RawCartLine[] }
+/** The status is "edit" while the user changes an order that is already placed. */
+interface RawCart { id: number; status?: string; cartProducts?: RawCartLine[] }
 interface RawStore { id: number; name?: string; additionalAddressInfo?: string }
 interface RawOrder {
   id: number;
@@ -120,6 +121,7 @@ function toProduct(p: RawProduct): Product {
     size: clean(p.volume, 100),
     unitPrice: weight ? undefined : unitPrice(price, parseSize(p.volume) ?? parseSize(p.title)),
     maxQuantity: limitOf(p),
+    bag: isBag(p) ? true : undefined,
     available: Boolean(p.storeProduct?.isActive),
     url: `${SITE}/product/${p.id}/`,
   };
@@ -160,8 +162,12 @@ const NO_ADDRESS = "No delivery address is chosen in the Green account. Ask the 
 const noteFor = ({ user }: Context) =>
   !user ? "Not signed in: prices and stock are those of the default store." : hasAddress(user) ? undefined : `Prices and stock are those of the default store. ${NO_ADDRESS}`;
 
-export class Green implements Store {
+export class Green implements AddressStore {
   #stores: Promise<RawStore[]> | undefined;
+  /** The site sends its own copy of the cart over the one on the server. We can neither see nor clear that copy. */
+  readonly cartWarning =
+    "Tell the user before they open the site: if the cart in their browser is not empty, the site replaces this cart with it. " +
+    "Then they should use a private window and sign in there, or empty the cart on the site first, let you fill it again and reload the page.";
 
   constructor(private readonly api = new SiteApi(GREEN)) {}
 
@@ -288,7 +294,7 @@ export class Green implements Store {
       const productId = number("green", l.productId, "productId");
       return { productId, quantity: number("green", l.quantity, "quantity"), p: products.find((x) => x.id === productId) };
     });
-    const bags = all.flatMap(({ p, quantity }) => (p && isBag(p) ? [{ name: nameOf(p), quantity, sum: lineTotal(toProduct(p), quantity) }] : []));
+    const bags = all.flatMap(({ p, quantity }) => (p && isBag(p) ? [{ id: String(p.id), name: nameOf(p), quantity, sum: lineTotal(toProduct(p), quantity) }] : []));
     const goods = all
       .filter(({ p }) => !p || !isBag(p))
       .map(({ p, productId, quantity }) =>
@@ -305,8 +311,32 @@ export class Green implements Store {
       delivery: null,
       // The site has no cart page: the cart opens from the header of any page.
       cartUrl: SITE,
+      addressRequired: hasAddress(ctx.user) ? undefined : true,
       note: [hasAddress(ctx.user) ? undefined : NO_ADDRESS, goodsTotal === undefined ? "Some prices are unknown, so there is no total." : undefined].filter(Boolean).join(" ") || undefined,
     };
+  }
+
+  put(amounts: Amount[], _before: Cart, signal?: AbortSignal) {
+    return this.#replaceCart(amounts, signal);
+  }
+
+  remove(ids: string[], _before: Cart, signal?: AbortSignal) {
+    return this.#replaceCart(ids.map((id) => ({ id, quantity: 0 })), signal);
+  }
+
+  /** The site replaces the whole cart with this list, so it carries every line, bags too. */
+  #replaceCart(amounts: Amount[], signal?: AbortSignal) {
+    return together(amounts, async () => {
+      // Nothing may come between this read and the PUT: it would be overwritten.
+      const cart = await this.api.call<RawCart>("GET", "carts/", { signal });
+      if (cart?.status === "edit") throw new ShopError("The user is changing an order that is already placed on green-dostavka.by. Ask them to finish or cancel that, then repeat.");
+      const next = new Map(list("green", cart?.cartProducts, "cartProducts").map((l) => [number("green", l.productId, "productId"), number("green", l.quantity, "quantity")]));
+      for (const { id, quantity } of amounts) {
+        if (quantity) next.set(Number(id), quantity);
+        else next.delete(Number(id));
+      }
+      await this.api.call("PUT", `carts/${number("green", cart.id, "cart id")}/products`, { body: { products: [...next].map(([productId, quantity]) => ({ productId, quantity })) }, signal });
+    });
   }
 
   /** The site gives no terms outside the checkout. */
@@ -314,11 +344,24 @@ export class Green implements Store {
     return null;
   }
 
-  async deliveryAddress(signal?: AbortSignal) {
+  async #addresses(signal?: AbortSignal) {
+    return list("green", await this.api.call<RawAddress[]>("GET", "users/me/delivery-addresses", { signal }), "addresses");
+  }
+
+  async chooseAddress(savedId: string, signal?: AbortSignal) {
+    const address = (await this.#addresses(signal)).find((a) => String(a.id) === savedId);
+    if (!address) throw new ShopError(NO_SAVED_ADDRESS);
+    const user = await this.api.call<RawUser>("GET", "users/me", { signal });
+    // Pickup becomes delivery, as on the site when an address is picked.
+    const deliveryTypeId = user?.deliveryTypeId === "express" ? "express" : "courier";
+    await this.api.call("PATCH", "users/me", { body: { deliveryAddressId: address.id, deliveryTypeId, pickUpStoreId: await this.#storeOf(address, signal) }, signal });
+  }
+
+  async deliveryAddress(signal?: AbortSignal): Promise<DeliveryAddress> {
     const ctx = await this.#context(signal);
     const { user } = ctx;
     if (!user) throw new LoginRequired("green");
-    const saved = list("green", await this.api.call<RawAddress[]>("GET", "users/me/delivery-addresses", { signal }), "addresses");
+    const saved = await this.#addresses(signal);
     const active = activeAddress(user, saved);
     return {
       type: isPickup(user) ? "pickup" : !user.deliveryAddress ? "not chosen" : user.deliveryTypeId === "express" ? "express" : "delivery",
@@ -340,11 +383,7 @@ export class Green implements Store {
     }
   }
 
-  /**
-   * The store whose prices and stock apply. For delivery the site takes it from
-   * the zone around the address, not from the store saved with the address:
-   * zones change, saved addresses keep the old store.
-   */
+  /** The store whose prices and stock apply. */
   async #context(signal?: AbortSignal): Promise<Context> {
     let user: RawUser | undefined;
     try {
@@ -353,8 +392,14 @@ export class Green implements Store {
       if (!(e instanceof LoginRequired)) throw e;
     }
     if (isPickup(user)) return { user, storeId: user?.pickUpStoreId ?? DEFAULT_STORE_ID };
-    const a = user?.deliveryAddress;
-    if (!a) return { user, storeId: DEFAULT_STORE_ID };
+    return { user, storeId: user?.deliveryAddress ? await this.#storeOf(user.deliveryAddress, signal) : DEFAULT_STORE_ID };
+  }
+
+  /**
+   * For delivery the site takes the store from the zone around the address, not from
+   * the store saved with the address: zones change, saved addresses keep the old store.
+   */
+  async #storeOf(a: RawAddress, signal?: AbortSignal): Promise<number> {
     let zone: { storeId?: number } | undefined;
     if (typeof a.lat === "number" && typeof a.lon === "number") {
       try {
@@ -364,6 +409,6 @@ export class Green implements Store {
         if (!(e instanceof ShopError && e.http === 404)) throw e;
       }
     }
-    return { user, storeId: zone?.storeId ?? a.storeId ?? DEFAULT_STORE_ID };
+    return zone?.storeId ?? a.storeId ?? DEFAULT_STORE_ID;
   }
 }

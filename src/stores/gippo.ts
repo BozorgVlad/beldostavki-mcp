@@ -1,8 +1,8 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, realBarcodes, round2, round3, wholePacks } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
-import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
+import type { AddressStore, Amount, Cart, DeliveryAddress, Order, Product, SearchOptions, SearchResult } from "./types.js";
 import { cartLine } from "./view.js";
 
 export const GIPPO: Site = {
@@ -126,6 +126,7 @@ function toProduct(p: RawProduct, marketId: number | undefined): Product {
     rating: p.rate_count ? (p.rate ?? undefined) : undefined,
     ratingCount: p.rate_count || undefined,
     adultsOnly: p.age_restrict?.restrict ? true : undefined,
+    bag: p.is_package ? true : undefined,
     barcodes: realBarcodes([p.barcode]),
     available: max > 0,
     url: p.slug && p.breadcrumbs?.length ? `${SITE}/${[...p.breadcrumbs.map((b) => b.slug), p.slug].join("/")}` : `${SITE}/(modal:product/${p.id})`,
@@ -153,7 +154,7 @@ function noteFor({ basket, chosen }: Context): string | undefined {
   return basket.data.address ? undefined : PICKUP;
 }
 
-export class Gippo implements Store {
+export class Gippo implements AddressStore {
   #defaultMarket: Promise<RawMarket> | undefined;
 
   constructor(private readonly api = new SiteApi(GIPPO)) {}
@@ -257,7 +258,7 @@ export class Gippo implements Store {
     const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
     const products = list("gippo", data.products, "data.products").map((p) => ({ ...p, qty: number("gippo", p.basket?.qty, "basket.qty") }));
     const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id), packs(p), p.basket?.total_price);
-    const bags = products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
+    const bags = products.filter((p) => p.is_package).map((p) => ({ id: idOf(p), name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
@@ -267,8 +268,24 @@ export class Gippo implements Store {
       siteTotal: data.total,
       delivery: data.address ? { price: data.delivery_cost, freeFrom } : null,
       cartUrl: CART_URL,
+      addressRequired: data.market ? undefined : true,
       note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
     };
+  }
+
+  async put(amounts: Amount[], before: Cart, signal?: AbortSignal) {
+    return each(amounts, async (a) => {
+      // As on the site: a new product is added first, then gets its amount.
+      if (!before.items.some((i) => i.id === a.id)) await this.api.call("POST", "shop/basket/products", { body: { id: a.id }, signal });
+      await this.api.call("POST", `shop/basket/products/${a.id}`, { body: { qty: siteAmount(a) }, signal });
+    });
+  }
+
+  async remove(ids: string[], before: Cart, signal?: AbortSignal) {
+    return each(ids, async (id) => {
+      if (before.items.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/products/${id}`, { signal });
+      if (before.unavailable?.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/unavailable-products/${id}`, { signal });
+    });
   }
 
   async delivery(signal?: AbortSignal) {
@@ -278,10 +295,23 @@ export class Gippo implements Store {
     return data.address && (price || freeFrom) ? { price, freeFrom } : null;
   }
 
-  async deliveryAddress(signal?: AbortSignal) {
+  async #addresses(signal?: AbortSignal) {
+    return list("gippo", await this.api.call<RawAddress[]>("GET", "addresses", { signal }), "addresses");
+  }
+
+  async chooseAddress(savedId: string, signal?: AbortSignal) {
+    const address = (await this.#addresses(signal)).find((a) => a.id === savedId);
+    if (!address) throw new ShopError(NO_SAVED_ADDRESS);
+    const market_id = Number(address.market_id);
+    if (!market_id) throw new ShopError("This address has no store. Ask the user to open the address on gippo-market.by and save it again.");
+    // The same request as on the site. It also resets the payment method, which the user picks at checkout.
+    await this.api.call("PATCH", "shop/v2/basket", { query: { market_id }, body: { market_id, address_id: savedId, payment_method: "online" }, signal });
+  }
+
+  async deliveryAddress(signal?: AbortSignal): Promise<DeliveryAddress> {
     const ctx = await this.#context(signal);
     if (!ctx.basket) throw new LoginRequired("gippo");
-    const saved = list("gippo", await this.api.call<RawAddress[]>("GET", "addresses", { signal }), "addresses");
+    const saved = await this.#addresses(signal);
     const { address } = ctx.basket.data;
     return {
       type: !ctx.chosen ? "not chosen" : address ? "delivery" : "pickup",

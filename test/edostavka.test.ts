@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { SiteChanged } from "../src/errors.js";
+import { LoginRequired, SiteChanged } from "../src/errors.js";
 import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { Edostavka } from "../src/stores/edostavka.js";
 
@@ -24,12 +24,14 @@ const potatoes = {
 
 const profile = { dateRegistration: 1, currentRecipient: { address: "СЕКРЕТ" } };
 function shopWith(given: Record<string, unknown>, token: string | null = "user") {
-  const answers: Record<string, unknown> = { "user/short-profile": profile, ...given };
-  const seen: { path: string; body: any }[] = [];
+  // The caller may change its answers later.
+  const answers = given;
+  if (!("user/short-profile" in answers)) answers["user/short-profile"] = profile;
+  const seen: { method: string; path: string; body: any }[] = [];
   const fetchFn = (async (url: string, init: RequestInit) => {
     const path = new URL(url).searchParams.get("path");
     if (!path) return new Response("", { headers: { "set-cookie": "apiToken=guest; Path=/" } });
-    seen.push({ path, body: init.body ? JSON.parse(init.body as string) : undefined });
+    seen.push({ method: init.method!, path, body: init.body ? JSON.parse(init.body as string) : undefined });
     const answer = answers[path];
     if (typeof answer === "string") return new Response(answer);
     return path in answers ? json(answer) : json([{ message: "Нет" }], 404);
@@ -112,13 +114,24 @@ test("a missing product is said plainly", async () => {
   await assert.rejects(shopWith({}).shop.product("1"), /no such product/);
 });
 
-test("an account without an address is told whose prices these are, and is asked about once", async () => {
+test("an account without an address is told whose prices these are, and is asked about again only for the cart", async () => {
   const basket = { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } };
   const { shop, seen } = shopWith({ "search/full": search, "product/1": { product: sourCream }, basket, "user/short-profile": { ...profile, currentRecipient: null } });
   assert.match((await shop.search(["сметана"], options)).note!, /address/);
   assert.match((await shop.product("1")).note!, /address/);
-  assert.match((await shop.cart()).note!, /address/);
   assert.equal(seen.filter((s) => s.path === "user/short-profile").length, 1);
+  assert.match((await shop.cart()).note!, /address/);
+  assert.equal(seen.filter((s) => s.path === "user/short-profile").length, 2);
+});
+
+test("an address set a moment ago counts at once, and old prices are forgotten", async () => {
+  const answers: Record<string, unknown> = { "search/full": search, basket: { availableItems: [], unavailableItems: [] }, "user/short-profile": { ...profile, currentRecipient: null } };
+  const { shop, seen } = shopWith(answers, "user");
+  assert.match((await shop.search(["сметана"], options)).note!, /no delivery address/);
+  answers["user/short-profile"] = profile;
+  assert.equal((await shop.cart()).addressRequired, undefined);
+  assert.equal((await shop.search(["сметана"], options)).note, undefined);
+  assert.equal(seen.filter((s) => s.path === "search/full").length, 2);
 });
 
 test("a failed address check does not hide the results", async () => {
@@ -267,4 +280,42 @@ test("delivery terms come without the cart", async () => {
   const { shop } = shopWith({ basket: { expressDeliveryPrice: 11.99 }, "basket/slots": { standard: [{ minOrderAmount: 79 }], express: [{ minOrderAmount: 0 }] } });
   assert.deepEqual(await shop.delivery(), { standard: { minOrder: [79] }, express: { price: 11.99, minOrder: [0] } });
   assert.equal(await shopWith({ basket: {}, "basket/slots": {} }).shop.delivery(), null);
+});
+
+const emptyBasket = { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } };
+
+test("amounts are sent in pieces or kilograms, removals in one request", async () => {
+  const { shop, seen } = shopWith({ basket: emptyBasket });
+  const before = await shop.cart(undefined, { delivery: false });
+  seen.length = 0;
+  await shop.put([{ id: "2199017", quantity: 3, packKg: 2.6 }, { id: "1357000", quantity: 2 }], before);
+  await shop.remove(["1", "2"], before);
+  assert.deepEqual(seen.map((s) => [s.method, s.path, s.body.productId ?? s.body.productIds, s.body.quantityInBasket]), [
+    // 3 * 2.6 is not exact in floating point.
+    ["POST", "basket", 2199017, 7.8],
+    ["POST", "basket", 1357000, 2],
+    ["DELETE", "basket", [1, 2], undefined],
+  ]);
+});
+
+test("the cart says when it cannot be filled, and asks for the slots only when told to", async () => {
+  const noAddress = shopWith({ basket: emptyBasket, "user/short-profile": { dateRegistration: 1 } });
+  const cart = await noAddress.shop.cart(undefined, { delivery: false });
+  assert.deepEqual([cart.addressRequired, "delivery" in JSON.parse(JSON.stringify(cart))], [true, false]);
+  assert.match(cart.note!, /no delivery address/);
+  assert.ok(noAddress.seen.every((s) => s.path !== "basket/slots"));
+  assert.equal((await shopWith({ basket: emptyBasket }).shop.cart()).addressRequired, undefined);
+  await assert.rejects(shopWith({ basket: emptyBasket, "user/short-profile": {} }).shop.cart(), LoginRequired);
+});
+
+test("before a change the account is asked for again, and must answer", async () => {
+  const answers: Record<string, unknown> = { basket: emptyBasket };
+  const { shop } = shopWith(answers);
+  // Known from the cache now.
+  assert.equal((await shop.cart(undefined, { delivery: false })).note, undefined);
+  answers["user/short-profile"] = "oops";
+  assert.equal((await shop.cart(undefined, { delivery: false })).note, undefined);
+  await assert.rejects(shop.cart(undefined, { beforeChange: true }), SiteChanged);
+  answers["user/short-profile"] = {};
+  await assert.rejects(shop.cart(undefined, { beforeChange: true }), LoginRequired);
 });

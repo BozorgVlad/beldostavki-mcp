@@ -1,5 +1,5 @@
 import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { LABEL, type Order, type Outcome, type Product, type QueryResult, type StoreName } from "./types.js";
+import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryResult, type StoreName } from "./types.js";
 
 /** 38.83 * 2.5 * 3 is 291.22499… in floating point, but 291.23 in the shop. */
 export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
@@ -47,7 +47,12 @@ export function day(value: string | number | undefined): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : minskDay.format(date);
 }
 
-/** Asks for one item after another. One failure keeps the other results; a lost connection stops the rest. */
+/** Kilograms or pieces, as Edostavka and Gippo count them. 3 * 2.6 is not exact in floating point. */
+export const siteAmount = ({ quantity, packKg = 1 }: Amount) => round3(quantity * packKg);
+
+export const NO_SAVED_ADDRESS = "There is no saved address with this id. Take the id from get_delivery_address.";
+
+/** Asks for one item after another. One failure keeps the other results; a lost connection or login stops the rest. */
 export async function each<I, T>(items: I[], one: (item: I) => Promise<T>): Promise<Outcome<T>[]> {
   const outcomes: Outcome<T>[] = [];
   let stopped = false;
@@ -57,11 +62,17 @@ export async function each<I, T>(items: I[], one: (item: I) => Promise<T>): Prom
       outcomes.push({ value: await one(item) });
     } catch (e) {
       if (!(e instanceof ShopError)) throw e;
-      if (e instanceof Unreachable || e instanceof NotAttempted) stopped = true;
+      if (e instanceof Unreachable || e instanceof NotAttempted || e instanceof LoginRequired) stopped = true;
       outcomes.push({ error: e });
     }
   }
   return outcomes;
+}
+
+/** One request for all items: they share its outcome. */
+export async function together<I>(items: I[], request: () => Promise<unknown>): Promise<Outcome<unknown>[]> {
+  const [outcome] = await each([items], request);
+  return items.map(() => outcome!);
 }
 
 /** The same for searches, where nothing but failures is an error of the store. */
