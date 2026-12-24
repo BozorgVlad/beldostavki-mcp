@@ -99,7 +99,7 @@ function toProduct(p: RawProduct): Product {
     size: clean(p.volume, 100),
     unitPrice: weight ? undefined : unitPrice(price, parseSize(p.volume) ?? parseSize(p.title)),
     // The site gives the limit of weighed goods in grams.
-    maxQuantity: p.limitInOrder == null ? undefined : weight && p.weightStep ? Math.floor(p.limitInOrder / p.weightStep) : p.limitInOrder,
+    maxQuantity: p.limitInOrder == null ? undefined : !weight ? p.limitInOrder : p.weightStep ? Math.floor(p.limitInOrder / p.weightStep) : undefined,
     available: Boolean(p.storeProduct?.isActive),
     url: `${SITE}/product/${p.id}/`,
   };
@@ -203,7 +203,7 @@ export class Green implements Store {
       goodsTotal: o.isOffline ? undefined : money(o.resultSum),
       products: list("green", o.shortProducts, "shortProducts")
         .filter((p) => !isBag(p))
-        .map((p) => ({ id: String(p.id), name: nameOf(p), quantity: p.orderDetail?.quantity })),
+        .map((p) => ({ id: String(number("green", p.id, "product id")), name: nameOf(p), quantity: p.orderDetail?.quantity ?? undefined })),
     }));
   }
 
@@ -215,7 +215,10 @@ export class Green implements Store {
     const products = lines.length
       ? list("green", await this.api.call<RawProduct[]>("GET", `carts/${raw.id}/products`, { query: { storeId: ctx.storeId }, signal }), "products")
       : [];
-    const all = lines.map((l) => ({ productId: number("green", l.productId, "productId"), quantity: number("green", l.quantity, "quantity"), p: products.find((x) => x.id === l.productId) }));
+    const all = lines.map((l) => {
+      const productId = number("green", l.productId, "productId");
+      return { productId, quantity: number("green", l.quantity, "quantity"), p: products.find((x) => x.id === productId) };
+    });
     const bags = all.flatMap(({ p, quantity }) => (p && isBag(p) ? [{ name: nameOf(p), quantity, sum: lineTotal(toProduct(p), quantity) }] : []));
     const goods = all
       .filter(({ p }) => !p || !isBag(p))

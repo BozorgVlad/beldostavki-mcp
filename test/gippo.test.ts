@@ -202,3 +202,20 @@ test("control characters never leave an address", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET addresses" ? json([{ id: "x", formatted: "Минск\u001b[31m", market_id: 1 }]) : undefined) });
   assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
 });
+
+test("an empty order or one without product ids is a broken order", async () => {
+  const { shop } = fakeSite({
+    intercept: (r) =>
+      r === "GET shop/v2/orders" ? json({ data: [{ id: "o1" }, { id: "empty" }, { id: "noid" }] })
+      : r === "GET shop/orders/empty" ? new Response("")
+      : r === "GET shop/orders/noid" ? json({ basket: { products: [{ title: "A" }] } })
+      : undefined,
+  });
+  assert.deepEqual((await shop.orders(3)).map((o) => o.status), ["ready", "could not be read", "could not be read"]);
+});
+
+test("a limit in kilograms does not pass for packs when the pack size is unknown", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET guest/shop/products/x" ? json({ id: "x", title: "X", short_name_uom: "КГ", markets: [{ id: 22, proposal: { price: 1, max_qty: 40 } }] }) : undefined) });
+  const { product } = await shop.product("x");
+  assert.deepEqual([product.maxQuantity, product.available], [undefined, true]);
+});

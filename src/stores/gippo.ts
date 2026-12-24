@@ -64,7 +64,7 @@ interface RawBasket {
   package_cost?: number;
   total?: number;
 }
-interface RawOrder { id: string; number?: string; status?: string; created_at?: string; is_delivery?: boolean; basket?: RawBasket }
+interface RawOrder { id: string; status?: string; created_at?: string; is_delivery?: boolean; basket?: RawBasket }
 
 const byWeight = (p: RawProduct) => p.short_name_uom === "КГ";
 /** Kilograms in one pack. Without it a product sold by weight cannot be counted. */
@@ -77,8 +77,13 @@ function packs(p: RawProduct): number | undefined {
 const nameOf = (p: RawProduct) => clean(p.title, 200) ?? `Product ${p.id}`;
 const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
 
-function toProduct(p: RawProduct, marketId: number): Product {
+/** Never "undefined" as an id. */
+function idOf(p: RawProduct): string {
   if (typeof p.id !== "string") throw new SiteChanged("gippo", "no product id");
+  return p.id;
+}
+
+function toProduct(p: RawProduct, marketId: number): Product {
   const offer = p.markets?.find((m) => m.id === marketId)?.proposal ?? undefined;
   const weight = byWeight(p);
   const pack = packKg(p);
@@ -90,7 +95,7 @@ function toProduct(p: RawProduct, marketId: number): Product {
   const max = offer ? Math.floor(round3((offer.ignore_max_qty ? 100 : (offer.max_qty ?? 100)) / (pack ?? 1))) : 0;
   const siteUnit = offer?.price_per_unit && UNITS[offer.price_per_unit.unit?.toLowerCase()];
   return {
-    id: p.id,
+    id: idOf(p),
     name: nameOf(p),
     brand: clean(p.properties?.brandText?.value, 100),
     price,
@@ -102,7 +107,7 @@ function toProduct(p: RawProduct, marketId: number): Product {
     grossKg: weight ? undefined : Number(p.properties?.grossWeight?.value) || undefined,
     // The site's own unit price is for the card price, so it is used only when there is no card price.
     unitPrice: weight ? undefined : siteUnit && withCard === undefined ? `${offer!.price_per_unit!.value}/${siteUnit}` : unitPrice(price, parseSize(p.title)),
-    maxQuantity: max,
+    maxQuantity: weight && !pack ? undefined : max,
     rating: p.rate_count ? (p.rate ?? undefined) : undefined,
     ratingCount: p.rate_count || undefined,
     adultsOnly: p.age_restrict?.restrict ? true : undefined,
@@ -196,6 +201,7 @@ export class Gippo implements Store {
     return eachOrder(list("gippo", r?.data, "data").slice(0, last), (o) => day(o.created_at), async ({ id, is_delivery }) => {
       // The list has no products.
       const o = await this.api.call<RawOrder>("GET", `shop/orders/${id}`, { signal });
+      if (!o) throw new SiteChanged("gippo", "no order");
       return {
         date: day(o.created_at),
         kind: is_delivery ? "delivery" : "pickup",
@@ -206,7 +212,7 @@ export class Gippo implements Store {
           // The store weighs the goods, so the kilograms are not a whole number of packs.
           .map((p) => {
             const quantity = packs(p);
-            return { id: p.id, name: nameOf(p), quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity };
+            return { id: idOf(p), name: nameOf(p), quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity };
           }),
       };
     });

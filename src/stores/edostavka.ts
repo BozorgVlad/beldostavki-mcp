@@ -35,8 +35,8 @@ const SORTS: Record<Sort, number> = { expensive: 1, cheap: 2, rating: 3, popular
 /** `soldByWeight` is false even for potatoes, so the measure decides. */
 const byWeight = (p: RawProduct) => p.quantityInfo?.measure === "кг";
 /** Site units (pieces or kilograms) to ours (pieces or packs). Unknown without a pack size. 18.2 / 2.6 is not exact in floating point. */
-const toQuantity = (p: RawProduct, amount: number | undefined) =>
-  amount === undefined || !byWeight(p) ? amount : p.quantityInfo?.division ? round3(amount / p.quantityInfo.division) : undefined;
+const toQuantity = (p: RawProduct, amount: number | null | undefined) =>
+  amount == null ? undefined : !byWeight(p) ? amount : p.quantityInfo?.division ? round3(amount / p.quantityInfo.division) : undefined;
 
 /** Cards and carts say "Цена за 1 кг. 9,20 р."; search gives a bare "9.2", whose unit follows from the size. */
 function unitPriceOf(raw: string | number | undefined, name: string): string | undefined {
@@ -104,6 +104,7 @@ export class Edostavka implements Store {
   async accountState(signal?: AbortSignal, cache = false): Promise<AccountState> {
     try {
       const profile = await this.api.call<{ currentRecipient?: unknown; dateRegistration?: unknown }>("GET", "user/short-profile", { signal, cache });
+      if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new SiteChanged("edostavka", "no profile");
       // Guests get a profile too, but without a registration date.
       if (!profile.dateRegistration) return "signed_out";
       return profile.currentRecipient ? "ready" : "no_address";
@@ -159,7 +160,12 @@ export class Edostavka implements Store {
         ingredients: clean(p.description?.composition),
         description: clean(p.description?.productDescription),
         storage: clean(p.description?.storagePeriod, 600),
-        properties: Object.fromEntries(properties.map((x) => [clean(x.propertyName, 100) ?? "", clean((x.propertyValue ?? []).join(", "), 300)])),
+        properties: Object.fromEntries(
+          properties.flatMap((x) => {
+            const name = clean(x.propertyName, 100);
+            return name ? [[name, clean((x.propertyValue ?? []).join(", "), 300)]] : [];
+          }),
+        ),
         manufacturer: clean(p.legalInfo?.manufacturerName, 300),
         country: clean(p.legalInfo?.countryOfManufacture, 100),
         ...reviewsView(review),
@@ -172,9 +178,9 @@ export class Edostavka implements Store {
     const b = await this.api.call<RawBasket>("GET", "basket", { signal });
     const available = list("edostavka", b?.availableItems, "availableItems");
     const unavailable = list("edostavka", b.unavailableItems, "unavailableItems");
-    const line = (raw: RawProduct, amount: number | undefined) => {
+    const line = (raw: RawProduct, amount: number | null | undefined) => {
       const p = toProduct(raw);
-      return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount === undefined ? undefined : round2(p.price * amount));
+      return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount == null ? undefined : round2(p.price * amount));
     };
     const { delivery, note } = await this.#delivery(b.expressDeliveryPrice, signal);
     return {
@@ -215,13 +221,14 @@ export class Edostavka implements Store {
     const newest = [...list("edostavka", r?.orders, "orders")].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.id - a.id);
     return eachOrder(newest.slice(0, last), (o) => day(o.createdAt), async ({ id }) => {
       const o = await this.api.call<RawOrder>("GET", `orders/${id}`, { signal });
+      if (!o) throw new SiteChanged("edostavka", "no order");
       return {
         date: day(o.createdAt),
         goodsTotal: o.totalPrice,
         products: list("edostavka", o.products, "products").map((p) => {
           const quantity = toQuantity(p, p.quantityInfo?.quantityInOrder);
           return {
-            id: String(p.productId),
+            id: String(number("edostavka", p.productId, "productId")),
             name: clean(p.productName, 200) ?? `Product ${p.productId}`,
             // The store weighs the goods, so the kilograms are not a whole number of packs.
             quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity,

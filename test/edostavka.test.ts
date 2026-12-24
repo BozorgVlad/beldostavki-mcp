@@ -144,3 +144,29 @@ test("a smallest order between two packs is rounded up", async () => {
   const { shop } = shopWith({ "product/1": { product: { ...potatoes, quantityInfo: { measure: "кг", division: 0.7, startOrderFrom: 1 } } } });
   assert.equal((await shop.product("1")).product.minQuantity, 2);
 });
+
+test("null is as unknown as a missing field", async () => {
+  const none = (p: typeof potatoes | typeof sourCream) => ({ ...p, restInformation: { isAvailable: true, deliveryCountMax: null }, quantityInfo: { ...p.quantityInfo, quantityInBasket: null, quantityInOrder: null } });
+  const { shop } = shopWith({
+    basket: { availableItems: [], unavailableItems: [none(sourCream), none(potatoes)], basketPrice: { paymentAmount: 0 } },
+    "product/1": { product: { ...none(sourCream), customPropertyGroup: [{ propertyValue: ["a"] }] } },
+    orders: { orders: [{ id: 3, createdAt: 3 }, { id: 2, createdAt: 2 }, { id: 1, createdAt: 1 }] },
+    "orders/3": { products: [none(potatoes)] },
+    "orders/2": null,
+    "orders/1": { products: [{ ...potatoes, productId: undefined }] },
+  });
+  assert.deepEqual((await shop.cart()).unavailable!.map((i) => [i.quantity, i.sum]), [[undefined, undefined], [undefined, undefined]]);
+  const { product, details } = await shop.product("1");
+  assert.equal(product.maxQuantity, undefined);
+  assert.deepEqual(details.properties, {});
+  const orders = await shop.orders(3);
+  assert.equal(orders[0]!.products[0]!.quantity, undefined);
+  assert.deepEqual(orders.map((o) => o.status), [undefined, "could not be read", "could not be read"]);
+});
+
+test("an unexpected profile neither hides the results nor means signed out", async () => {
+  for (const answer of [null, []]) {
+    const { note } = await shopWith({ "search/full": search, "user/short-profile": answer }).shop.search(["сметана"], options);
+    assert.match(note!, /could not be checked/);
+  }
+});

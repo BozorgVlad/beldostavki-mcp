@@ -222,3 +222,20 @@ test("control characters never leave an address", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([{ id: 7, locality: "Минск\u001b[31m" }]) : undefined) });
   assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
 });
+
+test("ids and quantities are checked, not passed on as they are", async () => {
+  const { shop } = fakeSite({
+    intercept: (r) =>
+      r === "GET carts/" ? json({ id: 5, cartProducts: [{ productId: "1", quantity: 1 }] })
+      : r === "GET carts/5/products" ? json([product(1)])
+      : r === "GET products/5" ? json(product(5, { unit: "weight", limitInOrder: 4500 }))
+      : r === "GET orders" ? json({ items: [{ shortProducts: [{ ...product(1), orderDetail: { quantity: null } }] }, { shortProducts: [{ title: "A" }] }] })
+      : undefined,
+  });
+  assert.equal((await shop.cart()).goodsTotal, 2.5);
+  // Grams must not pass for packs.
+  assert.equal((await shop.product("5")).product.maxQuantity, undefined);
+  const orders = await shop.orders(2);
+  assert.equal(orders[0]!.products[0]!.quantity, undefined);
+  assert.equal(orders[1]!.status, "could not be read");
+});
