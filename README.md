@@ -1,0 +1,54 @@
+# beldostavki-mcp
+
+One local MCP server for three Belarusian grocery deliveries: Edostavka (Evroopt), Gippo and Green. An agent can search all of them at once, read product cards, carts and past orders. It cannot place or pay for an order.
+
+This is an unofficial project. The stores do not support it and can change their sites at any time.
+
+## Status
+
+Reading works. Comparing baskets and changing carts are planned; until then change carts with the separate servers.
+
+## Install
+
+Node.js 22 or newer.
+
+```bash
+npm install
+npm run build
+claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src/index.js"
+```
+
+Other clients start the same command: `node <path>/beldostavki-mcp/dist/src/index.js`.
+
+To use only some stores, add `--stores`:
+
+```bash
+node dist/src/index.js --stores gippo,green
+```
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `search_products` | searches one or more stores, up to 20 queries per call |
+| `get_product` | ingredients, nutrition, stock, reviews (Edostavka) |
+| `get_cart` | carts with totals and known delivery terms |
+| `get_orders` | products of past orders |
+| `login` | opens a window where you sign in yourself |
+| `get_delivery_address` | saved addresses (Gippo and Green) |
+
+## Signing in
+
+Search works without a login. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
+
+Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside.
+
+## When Edostavka stops answering
+
+Edostavka sometimes shows a browser check or limits requests. The server then leaves it alone for one hour and says when it will try again. It does not try to get around the check. The other stores keep working.
+
+## Development
+
+```bash
+npm test
+```
