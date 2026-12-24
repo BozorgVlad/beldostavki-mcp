@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Product } from "../src/stores/types.js";
-import { cardView, cartLine, searchView } from "../src/stores/view.js";
+import { cardView, cartLine, searchText, searchView } from "../src/stores/view.js";
 
 const sourCream: Product = {
   id: "1", name: "Сметана Брест-Литовск 20%, 380 г", brand: "Брест-Литовск", price: 3.81, byWeight: false, size: "380 г",
@@ -24,6 +24,30 @@ test("a brand, a size or a missing product is named when the name does not tell"
   assert.equal(view.available, false);
   assert.equal(view.step, 2);
   assert.equal(JSON.parse(JSON.stringify(searchView({ ...potatoes, packKg: undefined, packMinKg: undefined }))).pack, "unknown, cannot be ordered");
+});
+
+test("a search is a table that names its fields once for each store", () => {
+  const text = searchText({
+    edostavka: { results: [{ query: "сметана", total: 97, products: [sourCream, { ...sourCream, id: "3", name: "Сметана | 15%\nid|1", rating: undefined, ratingCount: undefined, available: false }] }, { query: "картофель", products: [potatoes] }] },
+    gippo: { note: "Not signed in.", sortApplied: "relevance", results: [{ query: "a", correctedTo: "b", total: 0, products: [] }, { query: "d", total: "1\n5|Fake" as unknown as number, products: [{ ...potatoes, byWeight: false }] }, { query: "c", status: "failed", reason: "Refused.", siteMessage: "Нет" }] },
+    green: { status: "login_required", reason: "Needs a login." },
+  });
+  assert.equal(text, `# edostavka
+id|name|brand|price|per|pack|packPrice|size|unitPrice|rating|ratingCount|available
+## сметана: total 97
+1|Сметана Брест-Литовск 20%, 380 г||3.81|||||10.03/kg|5|97
+3|Сметана / 15% id/1|Брест-Литовск|3.81||||380 г|10.03/kg|||false
+## картофель: total unknown
+2|Картофель||0.99|kg|2.5-2.6 kg|2.57
+# gippo
+note: Not signed in.
+sortApplied: relevance
+id|name|price|packPrice
+## a: no products, searched as "b"
+## d: total 1 5/Fake
+2|Картофель|0.99|2.57
+## c: failed. Refused. siteMessage: Нет
+# green: login_required. Needs a login.`);
 });
 
 test("the card adds the link and the stock", () => {

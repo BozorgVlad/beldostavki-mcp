@@ -4,7 +4,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
 import { compareBasket } from "./basket.js";
 import { MATCHES } from "./compare.js";
-import { failure, ShopError } from "./errors.js";
+import { type Failure, failure, ShopError } from "./errors.js";
 import { LoginAttempt } from "./login/attempt.js";
 import { loginEdostavka, removeOldProfiles } from "./login/edostavka.js";
 import { SMS_SITES, smsLogin } from "./login/sms.js";
@@ -12,8 +12,8 @@ import { parseStores } from "./stores-flag.js";
 import { Edostavka } from "./stores/edostavka.js";
 import { Gippo } from "./stores/gippo.js";
 import { Green } from "./stores/green.js";
-import { LABEL, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
-import { cardView, searchView } from "./stores/view.js";
+import { LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
+import { cardView, searchText } from "./stores/view.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute: no request starts after this, and one request takes at most 10 seconds. */
@@ -30,7 +30,7 @@ const attempts: Record<StoreName, LoginAttempt> = {
   green: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.green, stopping.signal, onUrl)),
 };
 
-const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], ...(isError ? { isError } : {}) });
+const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
 const inTime = (signal: AbortSignal) => within(READ_MS, signal);
 
 /** A call fails only if no store answered. */
@@ -47,10 +47,10 @@ async function askOne<T extends object>(work: () => Promise<T>, failed: (result:
 }
 
 /** Several stores in parallel. A failed one never hides the others. */
-async function askAll(names: StoreName[], work: (shop: Store) => Promise<object>) {
+async function askAll<T extends object>(names: StoreName[], work: (shop: Store) => Promise<T>, view?: (stores: Record<string, T | Failure>) => string) {
   const stores = Object.fromEntries(
     await Promise.all(
-      names.map(async (name): Promise<[StoreName, { status: string }]> => {
+      names.map(async (name): Promise<[StoreName, (T & { status: string }) | Failure]> => {
         try {
           return [name, { status: "ok", ...(await work(shops[name])) }];
         } catch (e) {
@@ -59,7 +59,7 @@ async function askAll(names: StoreName[], work: (shop: Store) => Promise<object>
       }),
     ),
   );
-  return answer({ stores }, noneOk(stores));
+  return answer(view ? view(stores) : { stores }, noneOk(stores));
 }
 
 function createServer(enabled: StoreName[]) {
@@ -90,7 +90,7 @@ function createServer(enabled: StoreName[]) {
       title: "Search products",
       description:
         `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. No login is needed. ` +
-        "price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
+        "The answer is a table for each store, an empty cell means nothing special. price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
         "unitPrice compares pack sizes. total is how many the store found; use limit and page for more. " +
         "Search is loose, so check that a product is what was asked. " +
         when("edostavka", "sort rating or popular works in edostavka. ") +
@@ -109,10 +109,7 @@ function createServer(enabled: StoreName[]) {
       _meta: { "anthropic/maxResultSizeChars": 300_000 },
     },
     ({ queries, stores: list, ...options }, ctx) =>
-      askAll(chosen(list), async (shop) => {
-        const { results, ...rest } = await shop.search(queries, options, inTime(ctx.mcpReq.signal));
-        return { ...rest, results: results.map((r) => ("products" in r ? { ...r, products: r.products.map(searchView) } : r)) };
-      }),
+      askAll<SearchResult>(chosen(list), (shop) => shop.search(queries, options, inTime(ctx.mcpReq.signal)), searchText),
   );
 
   server.registerTool(
