@@ -61,7 +61,10 @@ function createServer(enabled: StoreName[]) {
   // Plain keywords only: some clients reject anyOf, $ref or exclusiveMinimum in tool schemas.
   const stores = z.array(store).min(1).max(enabled.length).optional().describe("Only these stores. All by default");
   const chosen = (list: StoreName[] | undefined) => (list ? enabled.filter((s) => list.includes(s)) : enabled);
-  const evroopt = enabled.includes("edostavka") ? " Evroopt (Евроопт) is the store edostavka." : "";
+  /** Text about a store, only where the store is turned on. */
+  const when = (name: StoreName, text: string) => (enabled.includes(name) ? text : "");
+  const evroopt = when("edostavka", " Evroopt (Евроопт) is the store edostavka.");
+  const byPrice = enabled.filter((s) => s !== "gippo").join(" and ");
   const read = { readOnlyHint: true, openWorldHint: true };
 
   const server = new McpServer(
@@ -82,8 +85,10 @@ function createServer(enabled: StoreName[]) {
         `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. No login is needed. ` +
         "price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
         "unitPrice compares pack sizes. total is how many the store found; use limit and page for more. " +
-        "Search is loose, so check that a product is what was asked. sort rating or popular works in edostavka, cheap and expensive in edostavka and green; " +
-        "sortApplied means the store could not sort. Any sort ranks every loose match, so use a precise query or keep relevance and compare yourself. " +
+        "Search is loose, so check that a product is what was asked. " +
+        when("edostavka", "sort rating or popular works in edostavka. ") +
+        (byPrice && `sort cheap and expensive works in ${byPrice}. `) +
+        "sortApplied means the store could not sort that way. Any sort ranks every loose match, so use a precise query or keep relevance and compare yourself. " +
         "One or two ratings mean almost nothing. Tell the user when a note says the prices are not for their address.",
       inputSchema: z.object({
         queries: z.array(z.string().trim().min(2).max(100)).min(1).max(20).describe("For example ['свёкла', 'сметана 20%']"),
@@ -107,7 +112,9 @@ function createServer(enabled: StoreName[]) {
     "get_product",
     {
       title: "Product card",
-      description: "Ingredients, nutrition, storage, stock and link of one product, and in edostavka also reviews. Mention how many reviews there are and any complaints.",
+      description:
+        "Ingredients, nutrition, storage, stock and link of one product." +
+        when("edostavka", " In edostavka also reviews: mention how many there are and any complaints."),
       inputSchema: z.object({ store, id: z.string().min(1).max(50).describe("id from search_products of the same store") }),
       annotations: read,
     },
@@ -152,7 +159,8 @@ function createServer(enabled: StoreName[]) {
       title: "Sign in",
       description:
         "Opens a browser window where the user signs in to one store. Call it when another tool answers login_required, and tell the user first. " +
-        "The user types the phone number and code there: never ask for them in the chat. In edostavka the user also sets the delivery address in that window. " +
+        "The user types the phone number and code there: never ask for them in the chat. " +
+        when("edostavka", "In edostavka the user also sets the delivery address in that window. ") +
         "Waits up to 30 seconds. On status waiting, give the user the url if there is one and call again. On signed_in, repeat the first action.",
       inputSchema: z.object({ store }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

@@ -65,5 +65,11 @@ test("a server with one store has no tools and names of the others", { timeout: 
   withServer(["--stores", "edostavka"], async (request) => {
     const { tools } = await request("tools/list", {});
     assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products"]);
-    assert.doesNotMatch(JSON.stringify(tools.map((t: any) => t.inputSchema)), /gippo|green/);
+    assert.doesNotMatch(JSON.stringify(tools), /gippo|green/i);
+  }));
+
+test("a server without Edostavka does not mention it", { timeout: 20_000 }, () =>
+  withServer(["--stores", "gippo"], async (request) => {
+    const { tools } = await request("tools/list", {});
+    assert.doesNotMatch(JSON.stringify(tools), /edostavka|evroopt|green/i);
   }));
