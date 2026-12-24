@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { Edostavka } from "../src/stores/edostavka.js";
-import { Blocked, LoginRequired, SiteChanged, Unreachable } from "../src/errors.js";
+import { Blocked, LoginRequired, NotAttempted, SiteChanged, Unreachable } from "../src/errors.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -243,6 +243,36 @@ test("a login refused once by mistake is tried again by searches after a while",
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a search answered for a guest says so as long as it comes from the cache", async () => {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const { shop } = fakeSite({ token: "expired" });
+    await shop.search(["ok"], first5);
+    mock.timers.tick(5 * 60_000 - 1);
+    assert.match((await shop.search(["milk"], first5)).note!, /Not signed in/);
+    mock.timers.tick(2);
+    assert.match((await shop.search(["milk"], first5)).note!, /Not signed in/);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("when the time of the call ends, no further request of it is sent", async () => {
+  const time = new AbortController();
+  const { shop, seen, homeVisits } = fakeSite({ token: "expired", intercept: () => (time.abort(), undefined) });
+  await assert.rejects(shop.search(["ok"], first5, time.signal), NotAttempted);
+  assert.deepEqual([seen.length, homeVisits()], [1, 0]);
+});
+
+test("reviews are cut, dated in Minsk time and counted by stars", async () => {
+  const { details } = await fakeSite().shop.product("1");
+  assert.deepEqual(details.ratingsByStars, { 5: 3, 1: 1 });
+  assert.equal(details.latestReviews.length, 1);
+  assert.equal(details.latestReviews[0]!.date, "2026-12-23");
+  assert.ok(details.latestReviews[0]!.text!.length <= 301);
+  assert.doesNotMatch(JSON.stringify(details), /СЕКРЕТ/);
 });
 
 test("a block of the data alone is not an expired login, even if the home page works", async () => {

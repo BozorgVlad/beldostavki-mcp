@@ -59,7 +59,8 @@ export class EdostavkaApi {
   /** Searches are answered as for a visitor: nobody is signed in, or the saved login was just refused. */
   get asGuest(): boolean {
     const own = this.#ownToken(true);
-    return !own || (own === this.#refused?.token && Date.now() < this.#refused.until);
+    // Not limited in time: a guest answer may still come from the cache. The first answer to the login clears it.
+    return !own || own === this.#refused?.token;
   }
 
   /** One request at a time, to stay gentle with the site. */
@@ -77,18 +78,18 @@ export class EdostavkaApi {
     for (const [k, { until }] of answers) if (until <= Date.now()) answers.delete(k);
     const cached = cache && answers.get(key);
     if (cached) return cached.data;
-    const data = await this.#request(own, method, path, { body, guest });
+    const data = await this.#request(own, method, path, { body, guest, signal });
     if (cache) answers.set(key, { until: Date.now() + CACHE_MS, data });
     return data;
   }
 
-  async #request(own: string | undefined, method: string, path: string, { body, guest }: Pick<CallOptions, "body" | "guest">): Promise<unknown> {
+  async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
     const request = (token: string, mayBeExpired = false) =>
       this.#fetch(`${EDOSTAVKA_SITE}/api/v2?path=${encodeURIComponent(path)}`, {
         method,
         headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `apiToken=${token}` },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }, mayBeExpired);
+      }, signal, mayBeExpired);
 
     // An old session, own or guest, may be refused with an HTML page too, so its refusal does not prove a block.
     const skip = guest && own === this.#refused?.token && Date.now() < (this.#refused?.until ?? 0);
@@ -98,9 +99,9 @@ export class EdostavkaApi {
     else if (answer && this.#refused) this.clearCache();
     if (guest && (!answer || rejected(answer))) {
       const cached = this.#guestToken;
-      answer = await request((this.#guestToken ??= await this.#newGuestToken()), Boolean(cached));
+      answer = await request((this.#guestToken ??= await this.#newGuestToken(signal)), Boolean(cached));
       // The cached guest session may have expired: open a new one once.
-      if (rejected(answer) && cached) answer = await request((this.#guestToken = await this.#newGuestToken()));
+      if (rejected(answer) && cached) answer = await request((this.#guestToken = await this.#newGuestToken(signal)));
       if (rejected(answer)) {
         this.#guestToken = undefined;
         // Even a new visitor is refused.
@@ -109,7 +110,7 @@ export class EdostavkaApi {
     }
     if (!answer || rejected(answer)) {
       // Expired login or a block? If the same data is still open to guests, it is the login.
-      if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true });
+      if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
       throw new LoginRequired("edostavka");
     }
     return parse(answer);
@@ -125,8 +126,8 @@ export class EdostavkaApi {
   }
 
   /** The same anonymous session any visitor gets from the home page. */
-  async #newGuestToken(): Promise<string> {
-    const { cookies, status } = await this.#fetch(EDOSTAVKA_SITE);
+  async #newGuestToken(signal: AbortSignal | undefined): Promise<string> {
+    const { cookies, status } = await this.#fetch(EDOSTAVKA_SITE, undefined, signal);
     const token = cookies.find((c) => c.startsWith("apiToken="))?.slice("apiToken=".length).split(";")[0];
     // Every visitor gets a session here, unless the site shows a check or a refusal instead.
     if (!token && status < 500) throw this.#block();
@@ -135,13 +136,15 @@ export class EdostavkaApi {
   }
 
   /** Without `init` this is the home page: only its cookies matter, so its body is not read. */
-  async #fetch(url: string, init?: RequestInit, mayBeExpired = false): Promise<Answer> {
+  async #fetch(url: string, init: RequestInit | undefined, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
     const until = Math.max(this.#blockedUntil, this.#pause.read());
     if (until > Date.now()) throw new Blocked("edostavka", until);
     const now = performance.now();
     const start = Math.max(now, EdostavkaApi.#nextRequestAt);
     EdostavkaApi.#nextRequestAt = start + this.#intervalMs;
     await sleep(start - now);
+    // One call may need several requests, and the time may have ended between them.
+    if (signal?.aborted) throw new NotAttempted();
     let answer: Answer;
     try {
       const res = await this.fetchFn(url, {

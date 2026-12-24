@@ -156,30 +156,34 @@ export class Edostavka implements Store {
       const amount = raw.quantityInfo?.quantityInBasket ?? 0;
       return cartLine(p, toQuantity(raw, amount) ?? 0, p.price === undefined ? undefined : round2(p.price * amount));
     };
+    const { delivery, note } = await this.#delivery(b.expressDeliveryPrice, signal);
     return {
       items: available.map(line),
       unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p), available: false })) : undefined,
       goodsTotal: b.basketPrice?.paymentAmount,
-      delivery: await this.#delivery(b.expressDeliveryPrice, signal),
+      delivery,
       cartUrl: `${EDOSTAVKA_SITE}/cart`,
+      note,
     };
   }
 
   /** The site keeps the minimum order in every slot, about 58 KB for a few numbers. */
-  async #delivery(expressPrice: number | undefined, signal?: AbortSignal) {
+  async #delivery(expressPrice: number | undefined, signal?: AbortSignal): Promise<Pick<Cart, "delivery" | "note">> {
     try {
       const slots = await this.api.call<RawSlots>("GET", "basket/slots", { signal });
       const minimums = (s: RawSlots["standard"]) =>
-        [...new Set((s ?? []).flatMap((x) => (typeof x.minOrderAmount === "number" ? [x.minOrderAmount] : [])))].sort((a, b) => a - b);
+        [...new Set((Array.isArray(s) ? s : []).flatMap((x) => (typeof x?.minOrderAmount === "number" ? [x.minOrderAmount] : [])))].sort((a, b) => a - b);
       const [standard, express] = [minimums(slots?.standard), minimums(slots?.express)];
-      if (!standard.length && !express.length) return null;
+      if (!standard.length && !express.length) return { delivery: null };
       return {
-        standard: standard.length ? { minOrder: standard } : undefined,
-        express: express.length ? { price: expressPrice, minOrder: express } : undefined,
+        delivery: {
+          standard: standard.length ? { minOrder: standard } : undefined,
+          express: express.length ? { price: expressPrice, minOrder: express } : undefined,
+        },
       };
     } catch (e) {
       // The cart itself is already known.
-      if (e instanceof ShopError) return null;
+      if (e instanceof ShopError) return { delivery: null, note: `The delivery terms are unknown. ${e.message}` };
       throw e;
     }
   }

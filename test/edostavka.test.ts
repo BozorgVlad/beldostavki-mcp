@@ -27,7 +27,9 @@ function shopWith(answers: Record<string, unknown>, token: string | null = "user
     const path = new URL(url).searchParams.get("path");
     if (!path) return new Response("", { headers: { "set-cookie": "apiToken=guest; Path=/" } });
     seen.push({ path, body: init.body ? JSON.parse(init.body as string) : undefined });
-    return path in answers ? json(answers[path]) : json([{ message: "Нет" }], 404);
+    const answer = answers[path];
+    if (typeof answer === "string") return new Response(answer);
+    return path in answers ? json(answer) : json([{ message: "Нет" }], 404);
   }) as unknown as typeof fetch;
   const api = new EdostavkaApi(() => token ?? undefined, fetchFn, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 });
   return { shop: new Edostavka(api), seen };
@@ -71,6 +73,13 @@ test("the cart counts packs and shows the delivery terms of the slots", async ()
 test("unknown delivery terms are null, and do not hide the cart", async () => {
   const { shop } = shopWith({ basket: { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } } });
   assert.equal((await shop.cart()).delivery, null);
+});
+
+test("a cart read just before a block says why the delivery terms are missing", async () => {
+  const { shop } = shopWith({ basket: { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } }, "basket/slots": "<html>" });
+  const cart = await shop.cart();
+  assert.equal(cart.delivery, null);
+  assert.match(cart.note!, /browser check/);
 });
 
 test("the card reads the unit price written in words and shows reviews without names", async () => {
