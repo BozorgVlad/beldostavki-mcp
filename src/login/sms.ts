@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { LABEL, ShopError, Unreachable } from "../errors.js";
+import { LABEL, ShopError } from "../errors.js";
 import { sessions } from "../session.js";
 import { Gippo } from "../stores/gippo.js";
 import { Green } from "../stores/green.js";
@@ -34,6 +34,9 @@ export function sessionFrom(setCookies: string[]): string {
   return setCookies.map((c) => c.split(";")[0]!.trim()).find((c) => /^Authorization=./.test(c)) ?? "";
 }
 
+/** Written for the user, in Russian. All other errors are written for the model and never reach the page. */
+class PageError extends ShopError {}
+
 async function auth(site: Site, path: string, body: object): Promise<{ data: any; cookies: string[] }> {
   let res: Response;
   let text: string;
@@ -48,14 +51,14 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
     });
     text = await res.text();
   } catch {
-    throw new Unreachable(site.store, "Магазин не отвечает. Попробуй ещё раз.");
+    throw new PageError("Магазин не отвечает. Попробуй ещё раз через минуту.");
   }
+  if (text.trimStart().startsWith("<")) throw new PageError("Сайт показывает проверку вместо ответа. Попробуй позже.");
   let data: any;
   try {
     data = JSON.parse(text);
   } catch {}
-  // These texts are shown on the page, so they are in Russian.
-  if (!res.ok) throw new ShopError(`Сообщение сайта: ${clean(site.message(data ?? {}), 300) ?? `HTTP ${res.status}`}`, res.status);
+  if (!res.ok) throw new PageError(`Сообщение сайта: ${clean(site.message(data ?? {}), 300) ?? `HTTP ${res.status}`}`, res.status);
   return { data, cookies: res.headers.getSetCookie() };
 }
 
@@ -246,11 +249,15 @@ export async function smsLogin(
       send(404, "{}");
     } catch (e) {
       if (!(e instanceof ShopError)) console.error(e);
-      send(200, JSON.stringify({ error: e instanceof ShopError ? e.message : "Внутренняя ошибка, подробности в логе сервера." }));
+      const error =
+        e instanceof PageError ? e.message
+        : e instanceof ShopError ? "Код принят, но проверить вход не удалось. Попробуй позже с новым кодом."
+        : "Внутренняя ошибка, подробности в логе сервера.";
+      send(200, JSON.stringify({ error }));
     } finally {
       // Ends this login, so that the next call opens a fresh page instead of rejoining a locked one.
       // Other codes may still be checked: one of them can be right.
-      if (codesLeft <= 0 && checking === 0) done(new ShopError(`Five wrong codes for ${LABEL[site.store]}. Call login again: a new page will open.`));
+      if (codesLeft <= 0 && checking === 0) done(new ShopError(`Five code attempts for ${LABEL[site.store]} failed. Call login again: a new page will open.`));
     }
   });
 
@@ -274,7 +281,7 @@ async function readJson(req: IncomingMessage): Promise<{ v?: unknown; terms?: un
   let body = "";
   for await (const chunk of req) {
     body += chunk;
-    if (body.length > 1_000) throw new ShopError("Слишком длинный запрос.");
+    if (body.length > 1_000) throw new PageError("Слишком длинный запрос.");
   }
   try {
     return JSON.parse(body) ?? {};

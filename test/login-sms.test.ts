@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { ShopError } from "../src/errors.js";
-import { phoneDigits, resetCooldown, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+import { ShopError, Unreachable } from "../src/errors.js";
+import { phoneDigits, resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
 
 // The login timer never keeps the process alive by itself; here nothing else does.
 const keepAlive = setInterval(() => {}, 1_000);
@@ -179,4 +179,56 @@ test("a second SMS has to wait, also on a new page", { timeout: 10_000 }, async 
   });
   await withPage(site, async (post) => assert.match((await post("/phone", { v: "+375291234567" })).error, /Подожди/));
   assert.equal(sent, 1);
+});
+
+test("a failure after the code is explained to the user in Russian, not with the text for the model", { timeout: 10_000 }, async () => {
+  resetCooldown();
+  const { saved } = await withPage(fakeStore({ confirm: async () => { throw new Unreachable("green"); } }), async (post) => {
+    await post("/phone", { v: "+375291234567" });
+    const { error } = await post("/code", { v: "1234" });
+    assert.match(error, /Код принят/);
+    assert.doesNotMatch(error, /[a-z]{3}/i);
+  });
+  assert.deepEqual(saved, []);
+});
+
+test("only the Authorization cookie is kept", () => {
+  assert.equal(sessionFrom(["x=1|2; Secure", "Authorization=a.b-c; Path=/; HttpOnly"]), "Authorization=a.b-c");
+  assert.equal(sessionFrom(["x=1"]), "");
+});
+
+test("Green: a full login saves the cookie, and a page instead of data is not a sent SMS", { timeout: 10_000 }, async () => {
+  const real = globalThis.fetch;
+  let check = true;
+  globalThis.fetch = (async (input: any, init: any) => {
+    const url = String(input);
+    if (url.startsWith("http://127.0.0.1")) return real(input, init);
+    if (url.endsWith("auth/login")) {
+      assert.equal(init.redirect, "error");
+      assert.deepEqual(JSON.parse(init.body), { phoneNumber: "+375 29 123 45 67" });
+      return new Response(check ? "<html>check</html>" : "{}");
+    }
+    if (url.endsWith("auth/verify-confirm-code/")) {
+      return JSON.parse(init.body).code === "1234"
+        ? new Response("{}", { headers: { "set-cookie": "Authorization=good; HttpOnly" } })
+        : new Response(JSON.stringify({ errors: [{ message: "WRONG" }] }), { status: 400 });
+    }
+    assert.ok(url.endsWith("users/me"));
+    return init.headers.Cookie === "Authorization=good" ? new Response("{}") : new Response("{}", { status: 401 });
+  }) as typeof fetch;
+  try {
+    resetCooldown();
+    const { result, saved } = await withPage(SMS_SITES.green, async (post) => {
+      assert.match((await post("/phone", { v: "+375291234567" })).error, /проверку/);
+      assert.match((await post("/code", { v: "1234" })).error, /Сначала получи код/);
+      check = false;
+      resetCooldown();
+      assert.deepEqual(await post("/phone", { v: "+375291234567" }), {});
+      assert.match((await post("/code", { v: "9999" })).error, /WRONG/);
+      assert.deepEqual(await post("/code", { v: "1234" }), {});
+    });
+    assert.deepEqual([result, saved], ["done", ["Authorization=good"]]);
+  } finally {
+    globalThis.fetch = real;
+  }
 });

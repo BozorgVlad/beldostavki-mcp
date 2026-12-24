@@ -25,7 +25,10 @@ export function removeOldProfiles() {
   if (!existsSync(sessions.edostavka.dir)) return;
   for (const name of readdirSync(sessions.edostavka.dir)) {
     const path = join(sessions.edostavka.dir, name);
-    if (name.startsWith(PROFILE_PREFIX) && Date.now() - statSync(path).birthtimeMs > 2 * LOGIN_TIMEOUT_MS) removeProfile(path);
+    if (!name.startsWith(PROFILE_PREFIX)) continue;
+    // Another server started at the same time may have removed it already.
+    const born = statSync(path, { throwIfNoEntry: false })?.birthtimeMs;
+    if (born !== undefined && Date.now() - born > 2 * LOGIN_TIMEOUT_MS) removeProfile(path);
   }
 }
 
@@ -129,4 +132,3 @@ export async function loginEdostavka(signal: AbortSignal): Promise<void> {
     removeProfile(profile);
   }
 }
-
