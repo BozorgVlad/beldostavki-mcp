@@ -24,7 +24,7 @@ Parts 2 and 3 are planned after part 1 is done, against its real code. Part 1 ne
 
 ## How far this code is checked
 
-The code below was assembled from this plan in a temporary folder on 2026-12-24, with the edits described here. It compiled, and 91 of 92 tests passed; the last one is item 7 of Task 6, Step 2, corrected since. It was not run against the live sites: that is Task 9.
+The code below was assembled from this plan in a temporary folder on 2026-12-24, with the edits described here. It compiled, and all 92 tests passed in two runs. It was not run against the live sites: that is Task 9.
 
 ## Global Constraints
 
