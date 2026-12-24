@@ -14,12 +14,15 @@
 
 ## How far this code is checked
 
-The code below was written and run in a copy of the repository on 2026-12-24. After each task the tests passed with the numbers given there. It was also run against the live sites, reading only:
+The code below was written and run in a copy of the repository on 2026-12-24. After each task the tests passed with the numbers given there. A separate agent reviewed it; its nine important findings are fixed: eight in the code, each with a test, and one wrong claim in the spec. Of 26 deliberate mistakes put into the code, the tests catch all but one: they do not see how many search results are looked through. 20,000 random lists with random failures lost no item and put none into two lists of a store.
+
+It was also run against the live sites, reading only:
 
 - 10 goods with picks in every store: 2.7 seconds after a search, all 10 in common.
 - 10 goods picked only in Gippo: Green had 8 of them by barcode, two of these out of stock.
-- 50 goods in a fresh process: Gippo and Green priced all of them. Edostavka priced 9 in 45 seconds, because its cards took about 5 seconds each at that moment, and reported the other 41 as `not_attempted`. After that run the cards of a comparison were made to stay in the cache, so a repeated call goes on. That is tested against a fake site only.
-- A separate agent with a list of 7 goods used two searches and one comparison, took the minimum order and the delivery price into account, and answered in 38 seconds.
+- 50 goods in a fresh process: Gippo and Green priced all of them. Edostavka priced 9 in 45 seconds, because its cards took about 5 seconds each at that moment, and reported the other 41 as `not_attempted`. Since then prices have 30 seconds of the call, and the cards stay in the cache: 6 cards took 4.3 seconds, the repeated call 1 second. The run with 50 goods was not repeated after that change.
+- A separate agent with a list of 7 goods used two searches and one comparison, took the minimum order and the delivery price into account, and answered in 38 seconds. The tool description has changed a little since.
+- The sums of 9 products equal the prices of their cards. A remembered pair was found in both directions. The carts did not change.
 
 ## Changes to the spec
 
@@ -30,6 +33,9 @@ Task 6 writes these into the spec:
 | list `notAttempted` | list `failed` with `status` and `reason` | a price can also be missing because the site refused, and other tools already use these fields |
 | `commonTotal` over every store that answered | `common` over every store that has any lines | a store without picks would leave nothing in common |
 | candidates have four fields, in the order of the search | fields of a search result, closest name first | measured on 121 products: the right one is first 80 times instead of 42 |
+| a split never costs more than one store | it can, and the tool says how it chooses | a cheaper kilogram may come in a larger pack, and substitutes are skipped |
+| pricing may take the whole call | 30 seconds of it | a slow store left the others no time to look for missing products |
+| a missing item has candidates or nothing | an empty list, or the reason why it was not looked for | nothing looked the same as "not sold there" |
 | product cards are never cached | cards read by `compare_basket` are, for 5 minutes | Edostavka may be too slow for a long list in one call |
 | `match.ts` holds the remembered pairs | `remembered.ts` does, and `basket.ts` is new | files with one job each |
 
@@ -71,7 +77,7 @@ Changes to existing files are given as diffs. `git apply --ignore-whitespace` ac
 - Consumes: the code of part 1
 - Produces: `type Outcome<T> = { value: T } | { error: ShopError }`; `each<I, T>(items: I[], one: (item: I) => Promise<T>): Promise<Outcome<T>[]>`; in `Store`: `products(ids: string[], signal?): Promise<{ products: Outcome<Product>[]; note?: string }>` with one outcome for each id in the same order, and `delivery(signal?): Promise<object | null>`; `EdostavkaApi.cached<T>(path: string): T[]`
 
-An id that a store does not know gives an error with `http === 404`; Task 5 depends on it. Green reads all ids in one request. Gippo has no such request (five forms of an `ids` parameter were tried live and ignored), so it reads one card after another. Edostavka takes the products of recent searches from its cache first.
+An id that a store does not know gives an error with `http === 404`; Task 5 depends on it. Green reads all ids in one request. Gippo has no such request (five forms of an `ids` parameter were tried live and ignored), so it reads one card after another. Edostavka takes the products of recent searches from its cache first. `round2` also stops losing a kopeck: 38.83 × 2.5 × 3 gave 291.22.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -112,7 +118,14 @@ Change `test/edostavka.test.ts`:
 diff --git a/test/edostavka.test.ts b/test/edostavka.test.ts
 --- a/test/edostavka.test.ts
 +++ b/test/edostavka.test.ts
-@@ -201,3 +201,28 @@ test("a unit price counted per gram is not shown as one per kilogram", async ()
+@@ -1,5 +1,5 @@
+ import assert from "node:assert/strict";
+-import { test } from "node:test";
++import { mock, test } from "node:test";
+ import { SiteChanged } from "../src/errors.js";
+ import { EdostavkaApi } from "../src/stores/edostavka-api.js";
+ import { Edostavka } from "../src/stores/edostavka.js";
+@@ -201,3 +201,70 @@ test("a unit price counted per gram is not shown as one per kilogram", async ()
    const products = ((await shop.search(["чай"], options)).results[0] as { products: any[] }).products;
    assert.deepEqual(products.map((p) => p.unitPrice), ["257.23/kg", "37.9/kg", "25/kg"]);
  });
@@ -134,6 +147,48 @@ diff --git a/test/edostavka.test.ts b/test/edostavka.test.ts
 +  shop.forgetSearches();
 +  await shop.products(["1357000"]);
 +  assert.equal(seen.at(-2)!.path, "product/1357000");
++});
++
++test("prices found as a guest are not passed off as those of the user", async () => {
++  let token: string | undefined = "refused";
++  let now = 1_000_000;
++  const clock = mock.method(Date, "now", () => now);
++  try {
++    const price = (n: number) => ({ ...sourCream, price: { discountedPrice: n } });
++    let works = false;
++    const fetchFn = (async (url: string, init: RequestInit) => {
++      const path = new URL(url).searchParams.get("path");
++      if (!path) return new Response("", { headers: { "set-cookie": "apiToken=guest; Path=/" } });
++      const own = (init.headers as Record<string, string>).Cookie !== "apiToken=guest";
++      if (own && !works) return json([], 401);
++      if (path === "search/full") return json({ listing: { products: [price(10)] } });
++      return json(path === "user/short-profile" ? profile : { product: { ...price(20), productId: 7 } });
++    }) as unknown as typeof fetch;
++    const shop = new Edostavka(new EdostavkaApi(() => token, fetchFn, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 }));
++    const prices = async (...ids: string[]) => {
++      const { products, note } = await shop.products(ids);
++      return [products.map((o) => ("value" in o ? o.value.price : o.error.message)), Boolean(note)];
++    };
++    await shop.search(["творог"], options);
++    now += 1_000;
++    await shop.search(["сметана"], options);
++    // The refusal is forgotten a second before the search that followed it.
++    now += 5 * 60_000 - 1_000;
++    works = true;
++    assert.deepEqual(await prices("1357000", "7"), [[10, 20], true]);
++    // Now the login works, and nothing found as a guest is left.
++    assert.deepEqual(await prices("7"), [[20], false]);
++    // Another login never sees these answers, nor does anybody after five minutes.
++    await shop.search(["сметана"], options);
++    token = "other";
++    assert.deepEqual(await prices("1357000"), [[20], false]);
++    token = "refused";
++    assert.deepEqual(await prices("1357000"), [[10], false]);
++    now += 5 * 60_000;
++    assert.deepEqual(await prices("1357000"), [[20], false]);
++  } finally {
++    clock.mock.restore();
++  }
 +});
 +
 +test("delivery terms come without the cart", async () => {
@@ -238,14 +293,18 @@ Change `src/stores/shared.ts`:
 diff --git a/src/stores/shared.ts b/src/stores/shared.ts
 --- a/src/stores/shared.ts
 +++ b/src/stores/shared.ts
-@@ -1,5 +1,5 @@
+@@ -1,7 +1,8 @@
  import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
 -import { LABEL, type Order, type Product, type QueryResult, type StoreName } from "./types.js";
 +import { LABEL, type Order, type Outcome, type Product, type QueryResult, type StoreName } from "./types.js";
  
- export const round2 = (n: number) => Math.round(n * 100) / 100;
+-export const round2 = (n: number) => Math.round(n * 100) / 100;
++/** 38.83 * 2.5 * 3 is 291.22499… in floating point, but 291.23 in the shop. */
++export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
  export const round3 = (n: number) => Math.round(n * 1000) / 1000;
-@@ -43,27 +43,32 @@ export function day(value: string | number | undefined): string | undefined {
+ 
+ /** Text written by a site: no control characters, limited length, "-" means unknown. */
+@@ -43,27 +44,32 @@ export function day(value: string | number | undefined): string | undefined {
    return Number.isNaN(date.getTime()) ? undefined : minskDay.format(date);
  }
  
@@ -357,7 +416,7 @@ diff --git a/src/stores/edostavka.ts b/src/stores/edostavka.ts
      const properties = [...(p.additionalProperties ?? []).flatMap((g) => g.groupProperty ?? []), ...(p.customPropertyGroup ?? [])];
      return {
        product: toProduct(p),
-@@ -181,6 +180,22 @@ export class Edostavka implements Store {
+@@ -181,6 +180,25 @@ export class Edostavka implements Store {
      };
    }
  
@@ -367,8 +426,11 @@ diff --git a/src/stores/edostavka.ts b/src/stores/edostavka.ts
 +   * The cards are cached too, so a call that ran out of time goes on where it stopped when it is repeated.
 +   */
 +  async products(ids: string[], signal?: AbortSignal) {
++    // Asked before the cards: one of them may find that a refused login works again, but the cached prices are a guest's.
++    const guest = this.api.asGuest;
 +    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).map((p) => [String(p.productId), p]));
-+    return { products: await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, true)).product)), note: await this.#note(signal) };
++    const products = await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, true)).product));
++    return { products, note: guest ? GUEST : await this.#note(signal) };
 +  }
 +
 +  async #card(id: string, signal?: AbortSignal, cache = false): Promise<{ product: RawProduct; review?: RawReviews | undefined }> {
@@ -380,7 +442,7 @@ diff --git a/src/stores/edostavka.ts b/src/stores/edostavka.ts
    async cart(signal?: AbortSignal): Promise<Cart> {
      const b = await this.api.call<RawBasket>("GET", "basket", { signal });
      const available = list("edostavka", b?.availableItems, "availableItems");
-@@ -189,7 +204,15 @@ export class Edostavka implements Store {
+@@ -189,7 +207,15 @@ export class Edostavka implements Store {
        const p = toProduct(raw);
        return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount == null ? undefined : round2(p.price * amount));
      };
@@ -397,7 +459,7 @@ diff --git a/src/stores/edostavka.ts b/src/stores/edostavka.ts
      return {
        items: available.map((p) => line(p, number("edostavka", p.quantityInfo?.quantityInBasket, "quantityInBasket"))),
        unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false })) : undefined,
-@@ -200,25 +223,22 @@ export class Edostavka implements Store {
+@@ -200,25 +226,22 @@ export class Edostavka implements Store {
      };
    }
  
@@ -513,7 +575,24 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
  import { type Site, SiteApi } from "./site-api.js";
  import type { Cart, CartLine, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
  import { cartLine } from "./view.js";
-@@ -187,19 +187,30 @@ export class Green implements Store {
+@@ -98,6 +98,7 @@ function toProduct(p: RawProduct): Product {
+   const weight = p.unit === "weight";
+   /** One unit of quantity is one pack of about `weightStep` grams. */
+   const pack = weight && p.weightStep ? p.weightStep / 1000 : undefined;
++  const lightest = weight ? parseRange(p.volume)?.min : undefined;
+   const price = money(p.storeProduct?.priceWithSale ?? p.storeProduct?.price);
+   const full = money(p.storeProduct?.price);
+   // The site checks the same two marks.
+@@ -111,7 +112,7 @@ function toProduct(p: RawProduct): Product {
+     oldPrice: full && price && full > price ? full : undefined,
+     byWeight: weight,
+     packKg: pack,
+-    packMinKg: weight ? parseRange(p.volume)?.min : undefined,
++    packMinKg: lightest && pack && lightest < pack ? lightest : undefined,
+     packPrice: pack && price !== undefined ? round2(price * pack) : undefined,
+     size: clean(p.volume, 100),
+     unitPrice: weight ? undefined : unitPrice(price, parseSize(p.volume) ?? parseSize(p.title)),
+@@ -187,19 +188,30 @@ export class Green implements Store {
        });
        // Only the order comes from the engine: it answers for unknown stores too, so prices and stock are asked from Green.
        const ids = list("green", r?.products, "products").map((p) => Number(p.id));
@@ -546,7 +625,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
    async product(id: string, signal?: AbortSignal) {
      const ctx = await this.#context(signal);
      const p = await found("green", this.api.call<RawProduct>("GET", `products/${id}`, { query: { storeId: ctx.storeId }, guest: true, signal }));
-@@ -265,6 +276,11 @@ export class Green implements Store {
+@@ -265,6 +277,11 @@ export class Green implements Store {
      };
    }
  
@@ -563,7 +642,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 133`, `# fail 0`
+Expected: `# pass 134`, `# fail 0`
 
 - [ ] **Step 5: Commit**
 
@@ -609,7 +688,7 @@ diff --git a/test/shared.test.ts b/test/shared.test.ts
  });
 +
 +test("codes given by a store itself are not barcodes", () => {
-+  assert.deepEqual(realBarcodes(["4810319015246", "4810319015246", "46024756", "2200012345678", "12345", null, undefined]), ["4810319015246", "46024756"]);
++  assert.deepEqual(realBarcodes(["4810319015246", "4810319015246", "46024756", "2200012345678", "02200012345678", "20012345", "00012345", "12345", null, undefined]), ["4810319015246", "46024756"]);
 +});
 ````
 
@@ -619,7 +698,17 @@ Change `test/gippo.test.ts`:
 diff --git a/test/gippo.test.ts b/test/gippo.test.ts
 --- a/test/gippo.test.ts
 +++ b/test/gippo.test.ts
-@@ -217,3 +217,11 @@ test("delivery terms do not show the free delivery of another cart as the price"
+@@ -209,6 +209,9 @@ test("prices of many products are read one by one, a missing one keeps the other
+   assert.deepEqual(products.map((o) => ("error" in o ? o.error.http : o.value.price)), [2.5, 404, 5]);
+   assert.equal(note, undefined);
+   assert.equal(seen.filter((s) => s.request === "GET shop/basket").length, 1);
++  const coded = fakeSite({ intercept: (r) => (r === "GET guest/shop/products/a" ? json(product("a", {}, { barcode: "4810000000011" })) : undefined) });
++  const [first] = (await coded.shop.products(["a"])).products;
++  assert.deepEqual(first && "value" in first && first.value.barcodes, ["4810000000011"]);
+ });
+ 
+ test("delivery terms do not show the free delivery of another cart as the price", async () => {
+@@ -217,3 +220,11 @@ test("delivery terms do not show the free delivery of another cart as the price"
    const free = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60 }) : undefined) });
    assert.deepEqual(await free.shop.delivery(), { price: undefined, freeFrom: 60 });
  });
@@ -696,12 +785,12 @@ Change `src/stores/shared.ts`:
 diff --git a/src/stores/shared.ts b/src/stores/shared.ts
 --- a/src/stores/shared.ts
 +++ b/src/stores/shared.ts
-@@ -36,6 +36,9 @@ export async function found<T>(store: StoreName, answer: Promise<T>): Promise<T>
+@@ -37,6 +37,9 @@ export async function found<T>(store: StoreName, answer: Promise<T>): Promise<T>
  /** For past orders: the store weighed the goods, so the kilograms are not a whole number of packs. */
  export const wholePacks = (packs: number | undefined) => packs && Math.max(1, Math.round(packs));
  
-+/** Codes that mean the same goods in every store: 13 digits starting with 2 are given by the store itself. */
-+export const realBarcodes = (codes: unknown[]) => [...new Set(codes.map(String))].filter((c) => /^(\d{8}|\d{12,14})$/.test(c) && !/^2\d{12}$/.test(c));
++/** Codes that mean the same goods in every store. Those starting with 2, and short ones starting with 0, are given by the store itself. */
++export const realBarcodes = (codes: unknown[]) => [...new Set(codes.map(String))].filter((c) => /^(\d{8}|\d{12,14})$/.test(c) && !/^(0?2\d{12}|[02]\d{7})$/.test(c));
 +
  const minskDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Minsk" });
  /** From an ISO string or from seconds. */
@@ -805,7 +894,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
  }
  interface RawAddress {
    id?: number;
-@@ -121,6 +124,8 @@ function toProduct(p: RawProduct): Product {
+@@ -122,6 +125,8 @@ function toProduct(p: RawProduct): Product {
    };
  }
  
@@ -814,7 +903,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
  /** Unknown rather than wrong. */
  function lineTotal(p: Product, quantity: number): number | undefined {
    const size = p.byWeight ? p.packKg : 1;
-@@ -176,23 +181,51 @@ export class Green implements Store {
+@@ -177,23 +182,51 @@ export class Green implements Store {
    async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
      const ctx = await this.#context(signal);
      const results = await eachQuery(queries, async (st) => {
@@ -878,7 +967,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
    /** Unknown ids and goods the store does not carry are missing from the answer. */
    async #list(ids: number[], storeId: number, signal?: AbortSignal): Promise<RawProduct[]> {
      if (!ids.length) return [];
-@@ -213,8 +246,7 @@ export class Green implements Store {
+@@ -214,8 +247,7 @@ export class Green implements Store {
  
    async product(id: string, signal?: AbortSignal) {
      const ctx = await this.#context(signal);
@@ -893,7 +982,7 @@ diff --git a/src/stores/green.ts b/src/stores/green.ts
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 136`, `# fail 0`
+Expected: `# pass 137`, `# fail 0`
 
 - [ ] **Step 5: Commit**
 
@@ -934,6 +1023,7 @@ test("candidates share the brand in any alphabet, the size and the percentage", 
   assert.ok(isCandidate(wanted, product("Майонез провансаль 50.5% 770г", "Maheev")));
   // The size may be apart from the name, and differ by a rounding.
   assert.ok(isCandidate(wanted, product("Майонез", "МАХЕЕВ", { size: "767 г" })));
+  assert.ok(!isCandidate(wanted, product("Майонез", "МАХЕЕВ", { size: "750 г" })));
   assert.ok(!isCandidate(wanted, product("Майонез 67% 770г", "Maheev")));
   assert.ok(!isCandidate(wanted, product("Майонез 50.5% 380г", "Maheev")));
   assert.ok(!isCandidate(wanted, product("Майонез 50.5% 770г", "Слобода")));
@@ -977,16 +1067,18 @@ Create `test/remembered.test.ts`:
 
 ````ts
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { createMemory, merge } from "../src/remembered.js";
 
 test("pairs join, and a later one replaces what it contradicts", () => {
   const known = merge([], [{ gippo: "a", green: "1" }, { gippo: "b", green: "2" }]);
   assert.deepEqual(merge(known, [{ gippo: "a", edostavka: "7" }]), [{ gippo: "b", green: "2" }, { gippo: "a", green: "1", edostavka: "7" }]);
   assert.deepEqual(merge(known, [{ gippo: "a", green: "3" }]), [{ gippo: "b", green: "2" }, { gippo: "a", green: "3" }]);
+  // Two old groups that name different products leave the question open.
+  assert.deepEqual(merge([{ gippo: "a", edostavka: "7" }, { green: "1", edostavka: "8" }], [{ gippo: "a", green: "1" }]), [{ gippo: "a", green: "1" }]);
 });
 
 test("pairs are kept in a file, a damaged file is as good as none", () => {
@@ -1003,6 +1095,14 @@ test("pairs are kept in a file, a damaged file is as good as none", () => {
       writeFileSync(file, damaged);
       assert.ok(memory.read().every((x) => !Object.keys(x).length), damaged);
     }
+    // What cannot be read is not written over: a folder in place of the file stands for a locked file.
+    const log = mock.method(console, "error", () => {});
+    const locked = createMemory(dir);
+    assert.deepEqual(locked.read(), []);
+    locked.add([{ gippo: "a", green: "1" }]);
+    log.mock.restore();
+    assert.equal(log.mock.callCount(), 2);
+    assert.ok(existsSync(file));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1125,27 +1225,44 @@ const touches = (a: Same, b: Same) => STORES.some((s) => a[s] !== undefined && a
 
 /** A new pair joins what is known about its products and replaces what contradicts it. */
 export const merge = (known: Same[], found: Same[]) =>
-  found.reduce<Same[]>((all, one) => [...all.filter((x) => !touches(x, one)), Object.assign({}, ...all.filter((x) => touches(x, one)), one)], known);
+  found.reduce<Same[]>((all, one) => {
+    const old = all.filter((x) => touches(x, one));
+    // Where the joined groups name two products, neither is certain.
+    const agreed = STORES.flatMap((s) => {
+      const ids = new Set(old.flatMap((x) => x[s] ?? []));
+      return ids.size === 1 ? [[s, [...ids][0]]] : [];
+    });
+    return [...all.filter((x) => !old.includes(x)), { ...Object.fromEntries(agreed), ...one }];
+  }, known);
 
 /** Pairs that the agent marked as exact. Only store names and product ids. */
 export function createMemory(file = join(homedir(), ".beldostavki-mcp", "matches.json")): Memory {
-  const read = (): Same[] => {
+  const load = (): Same[] => {
     try {
       const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
       if (!Array.isArray(saved)) return [];
       return saved.map((x) => Object.fromEntries(STORES.flatMap((s) => (typeof x?.[s] === "string" ? [[s, x[s]]] : []))));
-    } catch {
-      // No file yet, or a damaged one: the pairs only save the agent some work.
-      return [];
+    } catch (e) {
+      // No file yet, or a damaged one. Anything else, such as a locked file, must not end in writing over it.
+      if (e instanceof SyntaxError || (e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
     }
   };
   return {
-    read,
+    read() {
+      try {
+        return load();
+      } catch (e) {
+        // The pairs only save the agent some work.
+        console.error("Could not read the pairs", e);
+        return [];
+      }
+    },
     add(found) {
       if (!found.length) return;
       try {
         // ponytail: two processes saving at the same moment lose one of the pairs; use the lock of part 3 if that matters.
-        replaceFile(file, JSON.stringify(merge(read(), found)));
+        replaceFile(file, JSON.stringify(merge(load(), found)));
       } catch (e) {
         console.error("Could not save the pairs", e);
       }
@@ -1157,7 +1274,7 @@ export function createMemory(file = join(homedir(), ".beldostavki-mcp", "matches
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 144`, `# fail 0`
+Expected: `# pass 145`, `# fail 0`
 
 - [ ] **Step 5: Commit**
 
@@ -1198,9 +1315,9 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 test("goods that cannot be ordered are named with the reason", () => {
   assert.equal(problem(piece(2), 3), undefined);
   assert.equal(problem(piece(2, { available: false }), 1), "out of stock");
-  assert.equal(problem(piece(2, { price: undefined }), 1), "no price");
+  for (const price of [undefined, null as unknown as undefined, 0]) assert.equal(problem(piece(2, { price }), 1), "no price");
   assert.match(problem(weighed(2, 1, { packKg: undefined }), 1)!, /cannot be ordered/);
-  assert.equal(problem(piece(2, { maxQuantity: 2 }), 3), "only 2 left");
+  assert.equal(problem(piece(2, { maxQuantity: 2 }), 3), "at most 2 can be ordered");
   assert.equal(problem(weighed(2, 1, { minQuantity: 2 }), 1), "sold from 2");
   assert.equal(problem(piece(2, { step: 6 }), 9), "sold by 6");
 });
@@ -1212,6 +1329,8 @@ test("a line has the sum, the card sum, the lightest pack and the amount", () =>
   assert.deepEqual(plain(lineView(choice("бананы", weighed(4.99, 1.2, { packMinKg: 1 }), 2, { match: "similar" }))), {
     item: "бананы", id: "2", quantity: 2, match: "similar", sum: 11.98, sumMin: 9.98, approx: true, amount: "2.4 kg",
   });
+  // 291.225 is a little less in floating point.
+  assert.equal(lineView(choice("рыба", weighed(38.83, 2.5), 3)).sum, 291.23);
   // The agent has not seen what the server found itself.
   assert.equal(lineView(choice("молоко", piece(2), 1, { source: "remembered" })).name, "Молоко 0.9 л");
 });
@@ -1241,7 +1360,7 @@ test("a split takes each item where it is cheapest and counts the deliveries", (
     // 5.99 for 1.2 kg is cheaper than 5.20 for 1 kg. A substitute wins only if there is nothing else.
     goodsTotal: 16.99,
     deliveries: 2,
-    stores: { edostavka: { goodsTotal: 9.99, items: ["a", "same", "bananas"] }, gippo: { goodsTotal: 7, items: ["only here"] } },
+    stores: { edostavka: { goodsTotal: 9.99, items: ["a", "bananas", "same"] }, gippo: { goodsTotal: 7, items: ["only here"] } },
     missing: ["nowhere"],
   });
 });
@@ -1249,6 +1368,21 @@ test("a split takes each item where it is cheapest and counts the deliveries", (
 test("a weighed pack and a bag of a known weight are compared per kilogram", () => {
   const choices: Choices = new Map([["gippo", [choice("carrots", weighed(1, 0.5))]], ["green", [choice("carrots", piece(0.9, { name: "Морковь 1 кг" }))]]]);
   assert.deepEqual(Object.keys(split(["carrots"], choices).stores), ["green"]);
+});
+
+test("equal prices join a store that is needed anyway, whatever the order of the list", () => {
+  const choices: Choices = new Map([["edostavka", [choice("same", piece(1))]], ["gippo", [choice("same", piece(1)), choice("only", piece(5))]]]);
+  assert.deepEqual(plain(split(["same", "only"], choices)), { goodsTotal: 6, deliveries: 1, stores: { gippo: { goodsTotal: 6, items: ["only", "same"] } } });
+});
+
+test("a split goes by prices without a card, and by exact prices per kilogram", () => {
+  const card: Choices = new Map([["gippo", [choice("a", piece(5, { priceWithCard: 1 }))]], ["green", [choice("a", piece(4))]]]);
+  assert.deepEqual(split(["a"], card).stores, { green: { goodsTotal: 4, items: ["a"] } });
+  // Rounded to kopecks both packs cost 0.50.
+  const weighedOnly: Choices = new Map([["gippo", [choice("a", weighed(4.98, 0.1))]], ["green", [choice("a", weighed(4.96, 0.1))]]]);
+  assert.deepEqual(Object.keys(split(["a"], weighedOnly).stores), ["green"]);
+  const bag: Choices = new Map([["gippo", [choice("a", weighed(1, 0.5))]], ["green", [choice("a", piece(1.8, { name: "Морковь 2 кг" }))]]]);
+  assert.deepEqual(Object.keys(split(["a"], bag).stores), ["green"]);
 });
 ````
 
@@ -1286,9 +1420,10 @@ export type Choices = Map<StoreName, Choice[]>;
 export function problem(p: Product, quantity: number): string | undefined {
   const { minQuantity: min = 1, step = 1, maxQuantity: max = Infinity } = p;
   if (!p.available || max <= 0) return "out of stock";
-  if (p.price === undefined) return "no price";
+  // The site may also give null or zero.
+  if (!p.price) return "no price";
   if (p.byWeight && !p.packKg) return "the weight of a pack is unknown, so it cannot be ordered";
-  if (quantity > max) return `only ${max} left`;
+  if (quantity > max) return `at most ${max} can be ordered`;
   if (quantity < min) return `sold from ${min}`;
   return quantity % step ? `sold by ${step}` : undefined;
 }
@@ -1301,8 +1436,8 @@ function amountOf({ product: p, quantity }: Choice): Size | undefined {
   return one && { unit: one.unit, amount: one.amount * quantity };
 }
 
-const withCard = (c: Choice) => (c.product.priceWithCard === undefined ? undefined : cost(c, c.product.priceWithCard));
-const lightest = (c: Choice) => (c.product.packMinKg === undefined ? undefined : cost(c, c.product.price, c.product.packMinKg));
+const withCard = (c: Choice) => (c.product.priceWithCard ? cost(c, c.product.priceWithCard) : undefined);
+const lightest = (c: Choice) => (c.product.packMinKg ? cost(c, c.product.price, c.product.packMinKg) : undefined);
 
 export function lineView(c: Choice) {
   const amount = amountOf(c);
@@ -1331,8 +1466,7 @@ export function totals(choices: Choice[]) {
 
 /** Totals over the same items in every store, the only ones that can be compared with each other. */
 export function common(items: string[], choices: Choices) {
-  const has = (list: Choice[], item: string) => list.some((c) => c.item === item);
-  const shared = items.filter((item) => [...choices.values()].every((list) => has(list, item)));
+  const shared = items.filter((item) => [...choices.values()].every((list) => list.some((c) => c.item === item)));
   return {
     items: shared.length,
     leftOut: items.filter((item) => !shared.includes(item)),
@@ -1340,26 +1474,32 @@ export function common(items: string[], choices: Choices) {
   };
 }
 
-/** Each item where it is cheapest. */
+function perKg(p: Product): number | undefined {
+  if (p.byWeight) return p.price;
+  const size = sizeOf(p);
+  return size?.unit === "g" ? (p.price! / size.amount) * 1000 : undefined;
+}
+
+/** Each item where it is cheapest, in as few stores as equal prices allow. Card prices are left out. */
 export function split(items: string[], choices: Choices) {
-  const chosen: Choices = new Map();
-  const missing: string[] = [];
-  for (const item of items) {
+  const offers = items.map((item) => {
     const all = [...choices].flatMap(([store, list]) => list.filter((c) => c.item === item).map((c) => ({ store, c })));
     const real = all.filter(({ c }) => c.match !== "substitute");
-    const offers = real.length ? real : all;
+    const pool = real.length ? real : all;
     // Packs of weighed goods differ between stores, so the smaller one must not win.
-    const perKg = offers.some(({ c }) => c.product.byWeight) && offers.every(({ c }) => amountOf(c)?.unit === "g");
-    const price = ({ c }: (typeof offers)[number]) => (perKg ? cost(c) / amountOf(c)!.amount : cost(c));
-    const lowest = Math.min(...offers.map(price));
-    const cheapest = offers.filter((o) => price(o) === lowest);
-    // At the same price a store that is needed anyway saves a delivery.
+    const byKg = pool.some(({ c }) => c.product.byWeight) && pool.every(({ c }) => perKg(c.product) !== undefined);
+    const prices = pool.map(({ c }) => (byKg ? perKg(c.product)! : cost(c)));
+    return { item, cheapest: pool.filter((_, i) => prices[i] === Math.min(...prices)) };
+  });
+  const chosen: Choices = new Map();
+  // Items with one cheapest store decide where to go anyway; the ties then join them.
+  for (const { cheapest } of offers.toSorted((a, b) => a.cheapest.length - b.cheapest.length)) {
     const best = cheapest.find((o) => chosen.has(o.store)) ?? cheapest[0];
     if (best) chosen.set(best.store, [...(chosen.get(best.store) ?? []), best.c]);
-    else missing.push(item);
   }
+  const missing = offers.filter((o) => !o.cheapest.length).map((o) => o.item);
   return {
-    goodsTotal: sum([...chosen.values()].flat().map((c) => cost(c))),
+    goodsTotal: totals([...chosen.values()].flat()).goodsTotal,
     deliveries: chosen.size,
     stores: Object.fromEntries([...chosen].map(([store, list]) => [store, { goodsTotal: totals(list).goodsTotal, items: list.map((c) => c.item) }])),
     missing: missing.length ? missing : undefined,
@@ -1370,7 +1510,7 @@ export function split(items: string[], choices: Choices) {
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 150`, `# fail 0`
+Expected: `# pass 153`, `# fail 0`
 
 - [ ] **Step 5: Commit**
 
@@ -1389,13 +1529,13 @@ git commit -m "feat: totals, common totals and the cheapest split"
 
 **Interfaces:**
 - Consumes: `Store.products`, `Store.delivery`, `Store.barcodes`, `Store.byBarcode`, `Store.search`, `Store.isId`; everything from Tasks 3 and 4; `searchView`; `failure`, `Failure`, `ShopError`
-- Produces: `interface StorePick { store: StoreName; id: string; quantity: number; match: Match }`, `interface Item { name: string; picks: StorePick[] }`, `compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, memory?: Memory)`, which resolves to `{ stores, common?, split? }`
+- Produces: `interface StorePick { store: StoreName; id: string; quantity: number; match: Match }`, `interface Item { name: string; picks: StorePick[] }`, `compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, options?: { memory?: Memory; pricingMs?: number })`, which resolves to `{ stores, common?, split? }`
 
 Order of the work, the same for each store:
 
 1. `check` refuses a wrong list before any request.
-2. All stores price their picks in parallel, then read the delivery terms.
-3. Each store that answered looks for the items without a pick: remembered pairs, then barcodes, then candidates. A failure here never spoils the prices.
+2. All stores price their picks in parallel, for at most 30 seconds, then read the delivery terms.
+3. Each store that answered looks for the items without a pick: remembered pairs, then barcodes, then candidates. Every request of this step goes through `ask`, so a failure becomes an answer for its items, never spoils the prices, and a store that blocked us gets no more requests.
 4. Pairs marked `exact` by the agent are saved.
 
 A store with no lines is left out of `common` and `split`, or nothing would be in common.
@@ -1424,7 +1564,7 @@ interface Options {
   /** Codes of products, for the store whose lists lack them. */
   codes?: Record<string, string[]>;
   byBarcode?: Record<string, Product>;
-  fail?: Partial<Record<"products" | "delivery" | "search" | "byBarcode", ShopError>>;
+  fail?: Partial<Record<"products" | "delivery" | "search" | "byBarcode", Error>>;
 }
 /** A store without a site: it answers at once and writes down what it was asked. */
 function fakeStore({ goods = [], found = [], delivery = null, codes, byBarcode, fail = {} }: Options = {}) {
@@ -1460,9 +1600,9 @@ function fakeMemory(known: Same[] = []) {
 const pick = (store: StoreName, id: string, match: Match = "exact", quantity = 1): StorePick => ({ store, id, quantity, match });
 const item = (name: string, ...picks: StorePick[]): Item => ({ name, picks });
 
-async function compare(stores: Partial<Record<StoreName, { shop: Store }>>, items: Item[], memory: Memory = fakeMemory().memory): Promise<any> {
+async function compare(stores: Partial<Record<StoreName, { shop: Store }>>, items: Item[], memory: Memory = fakeMemory().memory, pricingMs?: number): Promise<any> {
   const shops = new Map(Object.entries(stores).map(([name, { shop }]) => [name as StoreName, shop]));
-  return JSON.parse(JSON.stringify(await compareBasket(shops, items, new AbortController().signal, memory)));
+  return JSON.parse(JSON.stringify(await compareBasket(shops, items, new AbortController().signal, { memory, pricingMs })));
 }
 
 test("each store gets its lines, totals and delivery terms", async () => {
@@ -1486,15 +1626,16 @@ test("a failed store is named and does not spoil the comparison of the others", 
   assert.equal(answer.stores.edostavka.status, "failed");
   assert.match(answer.stores.edostavka.reason, /browser check/);
   assert.deepEqual(Object.keys(answer.common.stores), ["gippo", "green"]);
-  const alone = await compare({ gippo: fakeStore({ goods: [product("a", 2)] }), green: fakeStore({ goods: [] }) }, [item("молоко", pick("gippo", "a"), pick("green", "broken"))]);
-  assert.equal(alone.stores.green.status, "failed");
-  assert.equal(alone.common, undefined);
+  assert.equal((await compare({ edostavka: fakeStore({ fail: { products: new NotAttempted() } }) }, [item("молоко", pick("edostavka", "7"))])).stores.edostavka.status, "not_attempted");
 });
 
 test("a price that could not be read is neither zero nor out of stock", async () => {
   const { stores } = await compare({ green: fakeStore({ goods: [product("1", 3)] }) }, [item("молоко", pick("green", "1")), item("сыр", pick("green", "broken"))]);
   assert.deepEqual(stores.green.failed, [{ item: "сыр", id: "broken", status: "failed", reason: "no such product" }]);
   assert.equal(stores.green.goodsTotal, 3);
+  // The only pick is broken, but the store is not: it still looks for the rest.
+  const alone = await compare({ gippo: fakeStore({ goods: [product("a", 2, cream)] }), green: fakeStore({ found: [product("5", 1, cream)] }) }, [item("сыр", pick("green", "broken")), item("сметана", pick("gippo", "a"))]);
+  assert.deepEqual([alone.stores.green.status, alone.stores.green.failed.length, alone.stores.green.notPicked[0].candidates.length, alone.common], ["ok", 1, 1, undefined]);
 });
 
 test("delivery terms that need a login are unknown, the prices stay", async () => {
@@ -1503,9 +1644,9 @@ test("delivery terms that need a login are unknown, the prices stay", async () =
 });
 
 test("a remembered pair is priced like a pick and shows its name", async () => {
-  const green = fakeStore({ goods: [product("1", 3)] });
+  const green = fakeStore({ goods: [product("1", 3, { name: "Сметана 0,38 кг" })] });
   const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, [item("сметана", pick("gippo", "a", "similar", 2))], fakeMemory([{ gippo: "a", green: "1" }]).memory);
-  assert.deepEqual(stores.green.lines, [{ item: "сметана", id: "1", name: "Товар 1", quantity: 2, match: "similar", source: "remembered", sum: 6 }]);
+  assert.deepEqual(stores.green.lines, [{ item: "сметана", id: "1", name: "Сметана 0,38 кг", quantity: 2, match: "similar", source: "remembered", sum: 6, amount: "0.76 kg" }]);
   assert.ok(!green.asked.some((a) => a.startsWith("search")));
 });
 
@@ -1524,11 +1665,11 @@ test("Gippo and Green find the same product by barcode, in both directions", asy
 });
 
 test("candidates are shown but never counted", async () => {
-  const found = [product("other", 1, { ...cream, brand: "Савушкин" }), ...["1", "2", "3", "4"].map((id) => product(id, 3, cream))];
+  const found = [product("other", 1, { ...cream, brand: "Савушкин" }), ...["1", "2", "3"].map((id) => product(id, 3, { ...cream, name: "Десерт 20%, 380 г" })), product("4", 3, cream)];
   const edostavka = fakeStore({ found });
   const { stores, common } = await compare({ edostavka, gippo: fakeStore({ goods: [product("a", 2, cream)] }) }, [item("сметана", pick("gippo", "a"))]);
   assert.deepEqual(edostavka.asked.at(-1), "search Сметана Брест-Литовск 20%");
-  assert.deepEqual(stores.edostavka.notPicked[0].candidates.map((c: any) => [c.id, c.price]), [["1", 3], ["2", 3], ["3", 3]]);
+  assert.deepEqual(stores.edostavka.notPicked[0].candidates.map((c: any) => [c.id, c.price]), [["4", 3], ["1", 3], ["2", 3]]);
   assert.deepEqual([stores.edostavka.goodsTotal, stores.edostavka.lines, common], [undefined, [], undefined]);
 });
 
@@ -1536,7 +1677,10 @@ test("weighed goods and goods without a brand are not looked up", async () => {
   const green = fakeStore();
   const gippo = fakeStore({ goods: [product("a", 5, { ...cream, byWeight: true, packKg: 1 }), product("b", 5)] });
   const { stores } = await compare({ gippo, green }, [item("бананы", pick("gippo", "a")), item("хлеб", pick("gippo", "b"))], fakeMemory([{ gippo: "a", green: "1" }]).memory);
-  assert.deepEqual(stores.green.notPicked, [{ item: "бананы" }, { item: "хлеб" }]);
+  assert.deepEqual(stores.green.notPicked, [
+    { item: "бананы", reason: "Not looked for: goods sold by weight need your own pick." },
+    { item: "хлеб", reason: "Not looked for: the brand or the size of the picked product is unknown." },
+  ]);
   assert.deepEqual(green.asked, ["products", "delivery"]);
 });
 
@@ -1570,6 +1714,68 @@ test("a list with mistakes is refused before any request", async () => {
   await refused([item("сыр", pick("gippo", "a/../b"))], /not an id of gippo/);
   assert.deepEqual(gippo.asked, []);
 });
+
+test("a missing item says whether it was looked for", async () => {
+  const items = [item("сыр", pick("edostavka", "broken")), item("сметана", pick("edostavka", "7"))];
+  const { stores } = await compare({ edostavka: fakeStore({ goods: [product("7", 2, cream)] }), gippo: fakeStore() }, items);
+  assert.deepEqual(stores.gippo.notPicked, [{ item: "сыр", reason: "Not looked for: the picked product could not be read." }, { item: "сметана", candidates: [] }]);
+  // One search failed, and a lookup failed where no search is possible.
+  const green = fakeStore({ fail: { products: undefined, byBarcode: new ShopError("oops") }, byBarcode: {} });
+  green.shop.search = async (queries) => ({ results: queries.map((query) => ({ query, status: "failed", reason: "HTTP 500" })) });
+  const gippo = fakeStore({ goods: [product("a", 2, cream), product("b", 2, { barcodes: ["222"] })] });
+  const failed = await compare({ gippo, green }, [item("сметана", pick("gippo", "a")), item("хлеб", pick("gippo", "b"))]);
+  assert.deepEqual(failed.stores.green.notPicked, [{ item: "сметана", status: "failed", reason: "HTTP 500" }, { item: "хлеб", status: "failed", reason: "oops" }]);
+});
+
+test("a store that blocks us gets no more requests and tells the reason once", async () => {
+  const gippo = fakeStore({ goods: [product("a", 2, cream)], byBarcode: {} });
+  const products = gippo.shop.products;
+  gippo.shop.products = async (ids) => ({ products: [...(await products(ids.slice(0, 1))).products, { error: new Blocked("gippo") }] });
+  const green = fakeStore({ goods: [product("1", 3, cream)], codes: { 1: ["111"] } });
+  const { stores } = await compare({ gippo, green }, [item("молоко", pick("gippo", "a")), item("сыр", pick("gippo", "b")), item("сметана", pick("green", "1"))]);
+  assert.deepEqual(gippo.asked, ["products a"]);
+  assert.match(stores.gippo.stopped, /browser check/);
+  assert.deepEqual([stores.gippo.goodsTotal, stores.gippo.delivery, stores.gippo.notPicked[0].status], [2, null, "not_attempted"]);
+});
+
+test("a slow store leaves the others time to look for what is missing", async () => {
+  const slow = fakeStore();
+  slow.shop.products = (_ids, signal) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new NotAttempted())));
+  const green = fakeStore({ found: [product("1", 3, cream)] });
+  // The timer of a signal does not keep the process alive.
+  const alive = setTimeout(() => {}, 5_000);
+  const { stores } = await compare({ edostavka: slow, gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, [item("сметана", pick("edostavka", "7")), item("сметана 2", pick("gippo", "a"))], undefined, 20);
+  clearTimeout(alive);
+  assert.equal(stores.edostavka.status, "not_attempted");
+  assert.equal(stores.green.notPicked[1].candidates.length, 1);
+});
+
+test("a bug in one lookup does not take the prices away", async () => {
+  const green = fakeStore({ goods: [product("2", 4)], byBarcode: {}, fail: { byBarcode: new TypeError("bug") } });
+  const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2, { barcodes: ["111"] })] }), green }, [item("молоко", pick("gippo", "a")), item("сыр", pick("green", "2"))]);
+  assert.deepEqual([stores.gippo.goodsTotal, stores.green.goodsTotal], [2, 4]);
+  assert.match(stores.green.notPicked[0].reason, /Internal error/);
+});
+
+test("what the server finds is counted only if it can be the same product", async () => {
+  // Joined pairs may lead to another size, and a code may belong to goods sold by weight.
+  const edostavka = fakeStore({ goods: [product("7", 9, { name: "Сметана 800 г" })] });
+  const green = fakeStore({ byBarcode: { 111: product("w", 20, { byWeight: true, packKg: 1 }), 222: product("gone", 1, { available: false }) } });
+  const gippo = fakeStore({ goods: [product("a", 2, { ...cream, barcodes: ["111"] }), product("b", 2, { ...cream, barcodes: ["222"] })] });
+  const { stores } = await compare({ edostavka, gippo, green }, [item("сметана", pick("gippo", "a", "exact", 3)), item("сыр", pick("gippo", "b"))], fakeMemory([{ gippo: "a", edostavka: "7" }]).memory);
+  assert.deepEqual([stores.edostavka.lines, stores.green.lines], [[], []]);
+  assert.deepEqual(stores.green.unavailable, [{ item: "сыр", id: "gone", name: "Товар gone", source: "barcode", reason: "out of stock" }]);
+  assert.deepEqual(stores.green.notPicked.map((n: any) => n.item), ["сметана"]);
+});
+
+test("the most exact pick leads the search, and a wrong id in the file is never asked for", async () => {
+  const green = fakeStore();
+  const edostavka = fakeStore({ goods: [product("7", 2, { ...cream, brand: "Другая" })] });
+  const { stores } = await compare({ edostavka, gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, [item("сметана", pick("edostavka", "7", "substitute"), pick("gippo", "a"))], fakeMemory([{ gippo: "a", green: "../users/me" }]).memory);
+  assert.equal(green.asked.at(-1), "search Сметана Брест-Литовск 20%");
+  assert.ok(!green.asked.join().includes("users"));
+  assert.deepEqual(stores.green.notPicked, [{ item: "сметана", candidates: [] }]);
+});
 ````
 
 - [ ] **Step 2: Run the tests and see them fail**
@@ -1583,7 +1789,7 @@ Create `src/basket.ts`:
 
 ````ts
 import { type Choice, common, lineView, type Match, MATCHES, problem, split, totals } from "./compare.js";
-import { type Failure, failure, ShopError } from "./errors.js";
+import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./errors.js";
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createMemory, type Memory, type Same } from "./remembered.js";
 import type { Outcome, Product, Store, StoreName } from "./stores/types.js";
@@ -1595,6 +1801,8 @@ export interface Item { name: string; picks: StorePick[] }
 /** The most search results looked through for the same product. */
 const LOOK_THROUGH = 30;
 const MAX_CANDIDATES = 3;
+/** A slow store stops reading prices here, so that the others still have time to look for what is missing. */
+const PRICING_MS = 30_000;
 
 /** What is known about one store so far. */
 interface Side {
@@ -1602,6 +1810,8 @@ interface Side {
   shop: Store;
   note?: string | undefined;
   delivery: object | null;
+  /** The store blocked us or went silent: it gets no more requests in this call. */
+  stopped?: Unreachable | undefined;
   lines: Choice[];
   unavailable: object[];
   failed: object[];
@@ -1632,25 +1842,33 @@ function place(side: Side, choice: Choice) {
   else side.lines.push(choice);
 }
 
-/** An answer that is only a help: without it the comparison goes on. */
-async function orElse<T>(fallback: T, work: () => Promise<T>): Promise<T> {
+const errorsOf = (outcomes: Outcome<unknown>[]) => outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
+
+/** A question about `count` items after the prices are known. A failure is an answer for each item and never spoils the prices. */
+async function ask<T>(side: Side, count: number, work: () => Promise<Outcome<T>[]>): Promise<Outcome<T>[]> {
+  let outcomes: Outcome<T>[];
   try {
-    return await work();
+    if (side.stopped) throw new NotAttempted();
+    outcomes = await work();
   } catch (e) {
-    if (e instanceof ShopError) return fallback;
-    throw e;
+    const error = e instanceof ShopError ? e : new ShopError(failure(e).reason);
+    outcomes = Array.from({ length: count }, () => ({ error }));
   }
+  side.stopped ??= errorsOf(outcomes).find((e) => e instanceof Unreachable);
+  // The reason is told once for the store.
+  return outcomes.map((o) => ("error" in o && o.error instanceof Unreachable ? { error: new NotAttempted() } : o));
 }
 
 /** Prices the picks of one store. `known` collects the products for the other stores. */
-async function priced(store: StoreName, shop: Store, items: Item[], known: Map<StorePick, Product>, signal: AbortSignal): Promise<Side> {
+async function priced(store: StoreName, shop: Store, items: Item[], known: Map<StorePick, Product>, signal: AbortSignal, pricingMs: number): Promise<Side> {
   const picks = items.flatMap(({ name, picks }) => picks.filter((p) => p.store === store).map((pick) => ({ item: name, pick })));
-  const { products, note } = await shop.products(picks.map(({ pick }) => pick.id), signal);
-  const errors = products.flatMap((o) => ("error" in o ? [o.error] : []));
-  // Goods that are no longer sold are an answer; when nothing else came, the store has failed.
-  const lost = errors.length === products.length ? errors.find((e) => e.http !== 404) : undefined;
-  if (lost) throw lost;
-  const side: Side = { store, shop, note, delivery: null, lines: [], unavailable: [], failed: [], notPicked: [] };
+  const { products, note } = await shop.products(picks.map(({ pick }) => pick.id), AbortSignal.any([signal, AbortSignal.timeout(pricingMs)]));
+  const errors = errorsOf(products);
+  const stopped = errors.find((e) => e instanceof Unreachable);
+  // One broken product is not a broken store, but a store that gave nothing before it stopped has failed.
+  const lost = stopped ?? errors.find((e) => e instanceof NotAttempted);
+  if (lost && errors.length === products.length) throw lost;
+  const side: Side = { store, shop, note, stopped, delivery: null, lines: [], unavailable: [], failed: [], notPicked: [] };
   picks.forEach(({ item, pick }, i) => {
     const outcome = products[i]!;
     if ("value" in outcome) {
@@ -1659,30 +1877,42 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
     } else if (outcome.error.http === 404) side.unavailable.push({ item, id: pick.id, reason: outcome.error.message });
     else side.failed.push({ item, id: pick.id, ...failure(outcome.error) });
   });
-  return { ...side, delivery: await orElse(null, () => shop.delivery(signal)) };
+  const [delivery] = await ask(side, 1, async () => [{ value: await shop.delivery(signal) }]);
+  if (delivery && "value" in delivery) side.delivery = delivery.value;
+  return side;
 }
 
 /** Looks for the items that have no pick in this store. */
-async function complete(side: Side, shops: Map<StoreName, Store>, items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal) {
+async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal) {
   const { store, shop } = side;
+  /** Why an item is still missing, or what is similar to it. */
+  const answers = new Map<Wanted, object>();
   let wanted = items
     .filter(({ picks }) => !picks.some((p) => p.store === store))
-    .map(({ name, picks }): Wanted => ({
-      item: name,
-      references: picks
-        .flatMap((pick) => (known.has(pick) ? [{ ...pick, product: known.get(pick)! }] : []))
-        // Weighed goods have no brand, and their packs differ: the agent picks them.
-        .filter((r) => !r.product.byWeight)
-        .sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match)),
-    }));
+    .map(({ name, picks }): Wanted => {
+      const read = picks.flatMap((pick) => (known.has(pick) ? [{ ...pick, product: known.get(pick)! }] : []));
+      // Weighed goods have no brand, and their packs differ: the agent picks them.
+      const references = read.filter((r) => !r.product.byWeight).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
+      const want = { item: name, references };
+      const why = !read.length ? "the picked product could not be read" : !references.length ? "goods sold by weight need your own pick" : "the brand or the size of the picked product is unknown";
+      answers.set(want, { reason: `Not looked for: ${why}.` });
+      return want;
+    });
 
   /** The found product takes over what the agent said about the picked one. */
   const accept = (found: { want: Wanted; reference: Reference }[], outcomes: Outcome<Product | undefined>[], source: "remembered" | "barcode") => {
     const done = new Set<Wanted>();
-    found.forEach(({ want, reference: { quantity, match } }, i) => {
-      const outcome = outcomes[i];
-      if (!outcome || "error" in outcome || !outcome.value) return;
-      place(side, { item: want.item, product: outcome.value, quantity, match, source });
+    found.forEach(({ want, reference: { quantity, match, product: picked } }, i) => {
+      const outcome = outcomes[i]!;
+      if ("error" in outcome) {
+        // A remembered product that is no longer sold is simply looked for again.
+        if (outcome.error.http !== 404) answers.set(want, failure(outcome.error));
+        return;
+      }
+      const product = outcome.value;
+      // Pieces and packs cannot be counted alike, and joined pairs may have brought a wrong product.
+      if (!product || product.byWeight || (source === "remembered" && !mayBeSame(picked, product))) return;
+      place(side, { item: want.item, product, quantity, match, source });
       done.add(want);
     });
     wanted = wanted.filter((w) => !done.has(w));
@@ -1695,52 +1925,53 @@ async function complete(side: Side, shops: Map<StoreName, Store>, items: Item[],
     }
     return [];
   });
-  if (pairs.length) accept(pairs, await orElse([], async () => (await shop.products(pairs.map((p) => p.id), signal)).products), "remembered");
+  if (pairs.length) accept(pairs, await ask(side, pairs.length, async () => (await shop.products(pairs.map((p) => p.id), signal)).products), "remembered");
 
   if (shop.byBarcode) {
-    const coded = await withBarcodes(wanted, shops, signal);
-    if (coded.length) accept(coded, await orElse([], () => shop.byBarcode!(coded.map((c) => c.codes), signal)), "barcode");
+    const coded = await withBarcodes(wanted, sides, signal);
+    if (coded.length) accept(coded, await ask(side, coded.length, () => shop.byBarcode!(coded.map((c) => c.codes), signal)), "barcode");
   }
 
   const searches = wanted.flatMap((want) => {
-    const reference = want.references.find((r) => queryFor(r.product));
-    return reference ? [{ want, product: reference.product, query: queryFor(reference.product)! }] : [];
+    const [first] = want.references.flatMap(({ product }) => {
+      const query = queryFor(product);
+      return query ? [{ want, product, query }] : [];
+    });
+    return first ? [first] : [];
   });
-  const answers = new Map<Wanted, object>();
   if (searches.length) {
-    try {
-      const { results } = await shop.search(searches.map((s) => s.query), { limit: LOOK_THROUGH, page: 1, sort: "relevance" }, signal);
-      searches.forEach(({ want, product }, i) => {
-        const result = results[i]!;
-        if ("status" in result) return answers.set(want, { status: result.status, reason: result.reason } satisfies Failure);
-        const candidates = closest(product, result.products.filter((p) => isCandidate(product, p))).slice(0, MAX_CANDIDATES).map(searchView);
-        return answers.set(want, candidates.length ? { candidates } : {});
-      });
-    } catch (e) {
-      if (!(e instanceof ShopError)) throw e;
-      for (const { want } of searches) answers.set(want, failure(e));
-    }
+    const options = { limit: LOOK_THROUGH, page: 1, sort: "relevance" } as const;
+    const outcomes = await ask(side, searches.length, async () => (await shop.search(searches.map((x) => x.query), options, signal)).results.map((value) => ({ value })));
+    searches.forEach(({ want, product }, i) => {
+      const outcome = outcomes[i]!;
+      const result = "error" in outcome ? failure(outcome.error) : outcome.value;
+      // An empty list means that the store was searched and has nothing similar.
+      if ("products" in result) answers.set(want, { candidates: closest(product, result.products.filter((p) => isCandidate(product, p))).slice(0, MAX_CANDIDATES).map(searchView) });
+      else answers.set(want, { status: result.status, reason: result.reason });
+    });
   }
   side.notPicked.push(...wanted.map((want) => ({ item: want.item, ...answers.get(want) })));
 }
 
 /** Gippo gives the codes with every product, Green only in the card. */
-async function withBarcodes(wanted: Wanted[], shops: Map<StoreName, Store>, signal: AbortSignal) {
+async function withBarcodes(wanted: Wanted[], sides: Side[], signal: AbortSignal) {
   const coded: { want: Wanted; reference: Reference; codes: string[] }[] = [];
-  const inCards: { want: Wanted; reference: Reference }[] = [];
   for (const want of wanted) {
     const reference = want.references.find((r) => r.product.barcodes?.length);
-    const other = want.references.find((r) => shops.get(r.store)!.barcodes);
     if (reference) coded.push({ want, reference, codes: reference.product.barcodes! });
-    else if (other) inCards.push({ want, reference: other });
   }
-  for (const [store, shop] of shops) {
-    const here = inCards.filter((c) => c.reference.store === store);
+  for (const side of sides) {
+    const { store, shop } = side;
+    if (!shop.barcodes) continue;
+    const here = wanted.flatMap((want) => {
+      const reference = want.references.find((r) => r.store === store);
+      return reference && !coded.some((c) => c.want === want) ? [{ want, reference }] : [];
+    });
     if (!here.length) continue;
-    const outcomes = await orElse([], () => shop.barcodes!(here.map((c) => c.reference.id), signal));
+    const outcomes = await ask(side, here.length, () => shop.barcodes!(here.map((c) => c.reference.id), signal));
     here.forEach((c, i) => {
-      const outcome = outcomes[i];
-      if (outcome && "value" in outcome && outcome.value.length) coded.push({ ...c, codes: outcome.value });
+      const outcome = outcomes[i]!;
+      if ("value" in outcome && outcome.value.length) coded.push({ ...c, codes: outcome.value });
     });
   }
   return coded;
@@ -1757,14 +1988,16 @@ function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
 
 const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
+interface Options { memory?: Memory; pricingMs?: number }
+
 /** Numbers only: which store is better is for the agent and the user to say. */
-export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, memory: Memory = createMemory()) {
+export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, { memory = createMemory(), pricingMs = PRICING_MS }: Options = {}) {
   check(shops, items);
   const known = new Map<StorePick, Product>();
   const answers = await Promise.all(
     [...shops].map(async ([store, shop]): Promise<[StoreName, Side | Failure]> => {
       try {
-        return [store, await priced(store, shop, items, known, signal)];
+        return [store, await priced(store, shop, items, known, signal, pricingMs)];
       } catch (e) {
         return [store, failure(e)];
       }
@@ -1772,7 +2005,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
   const remembered = memory.read();
-  await Promise.all(sides.map((side) => complete(side, shops, items, known, remembered, signal)));
+  await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal)));
   memory.add(confirmed(items, known));
 
   const names = items.map((i) => i.name);
@@ -1786,6 +2019,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
           ? {
               status: "ok",
               note: side.note,
+              stopped: side.stopped?.message,
               // Zero would look like a price.
               ...(side.lines.length ? totals(side.lines) : {}),
               delivery: side.delivery,
@@ -1805,7 +2039,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 162`, `# fail 0`
+Expected: `# pass 171`, `# fail 0`
 
 - [ ] **Step 5: Commit**
 
@@ -1908,7 +2142,7 @@ diff --git a/src/index.ts b/src/index.ts
  }
  
  function createServer(enabled: StoreName[]) {
-@@ -126,6 +132,45 @@ function createServer(enabled: StoreName[]) {
+@@ -126,6 +132,47 @@ function createServer(enabled: StoreName[]) {
        }),
    );
  
@@ -1921,10 +2155,12 @@ diff --git a/src/index.ts b/src/index.ts
 +        description:
 +          "Prices one shopping list in several stores. First find products with search_products, then pass at most one pick per store for each item, with amounts that are alike. " +
 +          "match is exact only when brand, variety and size all agree; exact picks are remembered for the next time. " +
-+          "For an item without a pick in a store the server looks there itself: source remembered or barcode means found and counted, so check its name. " +
-+          "candidates are not counted: pick one and call again, or leave the item out. " +
-+          "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest: weigh it against the number of deliveries. " +
-+          "When something is not_attempted, repeat the same call: it goes on where it stopped. sum may change after weighing when approx. Totals are without bags and delivery; delivery null means unknown. Nothing is put into a cart.",
++          "For an item without a pick in a store the server looks there itself, except for weighed goods and goods without a brand or size. " +
++          "source remembered or barcode means found and counted: check its name, and if it is wrong, pass your own pick. " +
++          "candidates are not counted: pick one and call again, or leave the item out. Only an empty candidates list means that nothing similar was found. " +
++          "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
++          "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
++          "Totals are without bags and delivery; delivery null means unknown, minOrder lists the minimums of different time slots. Nothing is put into a cart.",
 +        inputSchema: z.object({
 +          items: z
 +            .array(
@@ -2002,7 +2238,7 @@ Change `docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md`:
 diff --git a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md b/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md
 --- a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md
 +++ b/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md
-@@ -136,15 +136,15 @@ The server reports numbers and never names a winner. The agent explains the resu
+@@ -136,16 +136,17 @@ The server reports numbers and never names a winner. The agent explains the resu
  
  For each store:
  
@@ -2013,17 +2249,20 @@ diff --git a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md b/docs/
  - `goodsTotalMin` if some packs have a weight range;
 -- `notPicked` items with their `candidates`, `unavailable` and `notAttempted` items, as separate lists;
 -- `delivery`: only what the store itself supplied, otherwise `null`.
-+- as separate lists: `notPicked` items with their `candidates`; `unavailable` items with the reason, such as `only 2 left`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
++- `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
++- as separate lists: `notPicked` items with their `candidates` (an empty list means that nothing similar was found) or with the reason why they were not looked for; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
 +- `delivery`: only what the store itself supplied, otherwise `null`. Gippo's zero price is left out: it may only mean that the current cart is large enough.
  
  For the whole call:
  
 -- `commonTotal` per store, over only the items priced in every store that answered. Failed stores are left out and named;
+-- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. On goods alone a split can never cost more than one store, so the response says how many deliveries it needs.
 +- `common`: totals per store over only the items priced in every store that has any lines, and the names of the items left out;
- - `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. On goods alone a split can never cost more than one store, so the response says how many deliveries it needs.
++- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. At equal prices an item joins a store that is needed anyway. The response says how many deliveries the split needs. Its total can exceed that of one store: a cheaper kilogram may come in a larger pack, and a cheap substitute is skipped.
  
  Bags are never part of goods totals.
-@@ -155,9 +155,9 @@ If an item has no pick in one of the requested `stores`, the server looks for th
+ 
+@@ -155,14 +156,15 @@ If an item has no pick in one of the requested `stores`, the server looks for th
  
  1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
  2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
@@ -2031,21 +2270,33 @@ diff --git a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md b/docs/
 +3. **Candidates by attributes.** One search in the target store, filtered by brand, size and fat percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
  
 -The first two are priced like a pick, with the same number of packs. The lookups run after the picks are priced and stop when the time budget ends. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
-+The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced and stop when the time budget ends. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
++The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
  
  **Barcode rules**
  
-@@ -180,6 +180,9 @@ The first two are priced like a pick, with the same number of packs. The lookups
+ - A match counts only if the barcode on the found product is equal. Green's search corrects queries and can return something else.
+-- Only codes of 8, 12, 13 or 14 digits are used. In-store codes (13 digits starting with 2) are not.
++- Only codes of 8, 12, 13 or 14 digits are used. In-store codes are not: 13 digits starting with 2, and 8 digits starting with 0 or 2.
++- Goods sold by weight never match a piece.
+ 
+ **Attribute rules**
+ 
+@@ -176,10 +178,14 @@ The first two are priced like a pick, with the same number of packs. The lookups
+ 
+ - When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
+ - A pair is not saved if the sizes or percentages are known and differ, or if a product is sold by weight.
++- Pairs that share a product are joined. A joined product counts only if its size and percentage do not contradict the picked one.
+ - A later `exact` pick replaces the old one. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
  
  **Why it works this way (measured 2026-12-24)**
  
 +- Of 121 products sold in both Gippo and Green, the right one passed the attribute rules for 91. In the order of the store's search it came first 42 times and was among the first three 75 times; ordered by shared words, 80 and 90 times.
-+- Prices of 50 picks: Green 2 seconds in one request, Gippo about 8 seconds with one card each. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped.
++- Prices of 50 picks: Green 2 seconds in one request, Gippo about 8 seconds with one card each. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped. Gippo and Green read their prices again.
 +
  - Edostavka has no barcode. None was found in three live product cards, and its search returned nothing for four barcodes taken from Gippo.
  - In a sample of 60 Green products, 23 were found in Gippo by barcode.
  - Brand, size, percentage and name words were tried on 165 Green products against 1,025 from Gippo, with barcodes as the answer key. The rule gave a single product 52 times and it was the right one 46 times. The errors were mostly another variety of the same brand. This is why the server returns candidates and does not decide.
-@@ -232,7 +235,7 @@ Stores answer independently and in parallel. A store's status is `ok`, `login_re
+@@ -232,7 +238,7 @@ Stores answer independently and in parallel. A store's status is `ok`, `login_re
  - After a block the server leaves the site alone for one hour, then tries once. The time is kept in `~/.edostavka-mcp/blocked-until`, so all clients wait together, and the response says when the pause ends.
  - An HTML 403 on a saved login can also mean that the login expired. The server then asks for a profile as a guest: if guests are served, the answer is `login_required`; if not, it is a block.
  - Requests start at least 0.5 seconds apart in each server process. A refused login is skipped by searches for 5 minutes, not tried for every query, and is used again as soon as it works.
@@ -2054,7 +2305,7 @@ diff --git a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md b/docs/
  
  A missing or malformed required field (id, quantity, unit, price, total) is an error, not a zero.
  
-@@ -271,9 +274,11 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
+@@ -271,9 +277,11 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
  | `src/stores/edostavka-api.ts`, `edostavka-pause.ts` | HTTP client of Edostavka: guest session, pacing, cache, pause after a block |
  | `src/stores/shared.ts` | helpers that keep the three stores alike |
  | `src/stores/view.ts` | which product fields the model sees |
@@ -2073,7 +2324,7 @@ diff --git a/docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md b/docs/
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `npm test`
-Expected: `# pass 162`, `# fail 0`
+Expected: `# pass 171`, `# fail 0`
 
 - [ ] **Step 5: Check it on the live sites, reading only**
 
