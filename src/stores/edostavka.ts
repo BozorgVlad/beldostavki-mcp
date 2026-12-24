@@ -9,7 +9,9 @@ import { cartLine } from "./view.js";
 interface RawProduct {
   productId: number;
   productName: string;
+  /** The range of a pack for goods sold by weight; for others a size that the name lacks, or nothing useful. */
   packagingInfo?: string;
+  isAdult?: boolean;
   price?: { discountedPrice?: number; basePrice?: number; measurePrice?: string | number };
   restInformation?: { isAvailable?: boolean; deliveryCountMax?: number };
   quantityInfo?: { quantityInBasket?: number; quantityInOrder?: number; startOrderFrom?: number; division?: number; measure?: string };
@@ -38,13 +40,22 @@ const byWeight = (p: RawProduct) => p.quantityInfo?.measure === "кг";
 const toQuantity = (p: RawProduct, amount: number | null | undefined) =>
   amount == null ? undefined : !byWeight(p) ? amount : p.quantityInfo?.division ? round3(amount / p.quantityInfo.division) : undefined;
 
+/** "Сыр Классический, 45%, " and "200 г" come apart: the site joins them on its pages. */
+function nameOf(p: RawProduct): string {
+  const size = !byWeight(p) && /\d/.test(p.packagingInfo ?? "") ? p.packagingInfo : "";
+  return clean(`${p.productName ?? ""} ${size}`.replace(/\s+/g, " ").replace(/[\s,]+$/, ""), 200) ?? `Product ${p.productId}`;
+}
+
 /** Cards and carts say "Цена за 1 кг. 9,20 р."; search gives a bare "9.2", whose unit follows from the size. */
-function unitPriceOf(raw: string | number | undefined, name: string): string | undefined {
+function unitPriceOf(raw: string | number | undefined, price: number | undefined, name: string): string | undefined {
   const words = /за 1\s*(кг|л|шт)\.?\s*(\d+(?:[.,]\d+)?)/i.exec(String(raw ?? ""));
   if (words) return `${Number(words[2]!.replace(",", "."))}/${{ кг: "kg", л: "l", шт: "pc" }[words[1]!.toLowerCase()]}`;
   const value = Number(raw);
   const size = parseSize(name);
-  return value > 0 && size ? `${value}/${size.unit === "g" ? "kg" : "l"}` : undefined;
+  const own = unitPrice(price, size);
+  // The site knows the net weight better, but for some goods it counts per gram.
+  const plausible = own && value > parseFloat(own) / 5 && value < parseFloat(own) * 5;
+  return plausible ? `${value}/${size!.unit === "g" ? "kg" : "l"}` : own;
 }
 
 function toProduct(p: RawProduct): Product {
@@ -53,7 +64,7 @@ function toProduct(p: RawProduct): Product {
   const weight = byWeight(p);
   const pack = weight ? q?.division || undefined : undefined;
   const range = weight ? parseRange(p.packagingInfo) : undefined;
-  const name = clean(p.productName, 200) ?? `Product ${id}`;
+  const name = nameOf(p);
   const [min, max] = [toQuantity(p, q?.startOrderFrom), toQuantity(p, p.restInformation?.deliveryCountMax)];
   return {
     id,
@@ -65,12 +76,13 @@ function toProduct(p: RawProduct): Product {
     packKg: pack,
     packMinKg: range && pack && range.min < pack ? range.min : undefined,
     packPrice: pack && price?.discountedPrice !== undefined ? round2(price.discountedPrice * pack) : undefined,
-    unitPrice: weight ? undefined : (unitPriceOf(price?.measurePrice, name) ?? unitPrice(price?.discountedPrice, parseSize(name))),
+    unitPrice: weight ? undefined : unitPriceOf(price?.measurePrice, price?.discountedPrice, name),
     minQuantity: min && Math.ceil(min),
     step: weight ? 1 : q?.division,
     maxQuantity: max && Math.floor(max),
     rating: p.productRating?.productRating,
     ratingCount: p.productRating?.productRatingCount || undefined,
+    adultsOnly: p.isAdult ? true : undefined,
     available: p.restInformation?.isAvailable ?? false,
     url: `${EDOSTAVKA_SITE}/product/${id}`,
   };
@@ -229,7 +241,7 @@ export class Edostavka implements Store {
           const quantity = toQuantity(p, p.quantityInfo?.quantityInOrder);
           return {
             id: String(number("edostavka", p.productId, "productId")),
-            name: clean(p.productName, 200) ?? `Product ${p.productId}`,
+            name: nameOf(p),
             // The store weighs the goods, so the kilograms are not a whole number of packs.
             quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity,
           };

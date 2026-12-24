@@ -122,7 +122,7 @@ function createServer(enabled: StoreName[]) {
     },
     ({ store: name, id }, ctx) =>
       askOne(async () => {
-        if (!shops[name].isId(id)) throw new ShopError(`"${id}" is not a ${name} id. Take the id from search_products of the same store.`);
+        if (!shops[name].isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
         const { product, details, note } = await shops[name].product(id, inTime(ctx.mcpReq.signal));
         return { store: name, ...cardView(product), ...details, note };
       }),

@@ -58,7 +58,7 @@ test("the server offers the reading tools with plain schemas", { timeout: 20_000
 
     const wrong = await request("tools/call", { name: "get_product", arguments: { store: "gippo", id: "149747" } });
     assert.equal(wrong.isError, true);
-    assert.match(wrong.content[0].text, /not a gippo id/i);
+    assert.match(wrong.content[0].text, /not an id of gippo/);
   }));
 
 test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>

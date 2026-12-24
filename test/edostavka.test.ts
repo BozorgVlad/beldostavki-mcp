@@ -170,3 +170,34 @@ test("an unexpected profile neither hides the results nor means signed out", asy
     assert.match(note!, /could not be checked/);
   }
 });
+
+test("a size the site keeps apart from the name is put back", async () => {
+  const { shop } = shopWith({
+    "search/full": { listing: { products: [
+      { ...sourCream, productName: "Сыр полутвердый Брест-Литовск Классический, 45%, ", packagingInfo: "200 г", price: { discountedPrice: 5.39, measurePrice: "26.95" } },
+      { ...sourCream, productName: "Яйца перепелиные вареные в маринаде, 150 г", packagingInfo: " шт", isAdult: true },
+      potatoes,
+    ] } },
+    orders: { orders: [{ id: 1 }] },
+    "orders/1": { products: [{ ...sourCream, productName: "Яйца куриные Omegga3 С1, ", packagingInfo: "10 шт" }] },
+  });
+  const [cheese, eggs, potato] = ((await shop.search(["сыр"], options)).results[0] as { products: any[] }).products;
+  assert.deepEqual([cheese.name, cheese.unitPrice, cheese.adultsOnly], ["Сыр полутвердый Брест-Литовск Классический, 45%, 200 г", "26.95/kg", undefined]);
+  assert.deepEqual([eggs.name, eggs.adultsOnly], ["Яйца перепелиные вареные в маринаде, 150 г", true]);
+  assert.equal(potato.name, "Картофель 1 кг");
+  assert.equal((await shop.orders(1))[0]!.products[0]!.name, "Яйца куриные Omegga3 С1, 10 шт");
+});
+
+test("a unit price counted per gram is not shown as one per kilogram", async () => {
+  const priced = (productName: string, discountedPrice: number, measurePrice: string) => ({ ...sourCream, productName, price: { discountedPrice, measurePrice } });
+  const { shop } = shopWith({
+    "search/full": { listing: { products: [
+      priced("Набор чая Greenfield, 30 штук, 50.5 г", 12.99, "0.26"),
+      // The site leaves out the brine, which the name does not tell.
+      priced("Сыр мягкий Bonfesto моцарелла, 250 г", 3.79, "37.9"),
+      priced("Масло Сваё, 180 г", 4.5, "0"),
+    ] } },
+  });
+  const products = ((await shop.search(["чай"], options)).results[0] as { products: any[] }).products;
+  assert.deepEqual(products.map((p) => p.unitPrice), ["257.23/kg", "37.9/kg", "25/kg"]);
+});
