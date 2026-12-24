@@ -55,6 +55,23 @@ export class NotAttempted extends ShopError {
   }
 }
 
+/** The cart cannot be changed before the user has a delivery address. */
+export class AddressRequired extends ShopError {
+  override readonly status = "address_required";
+}
+
+/** Something was sent, and nobody knows what became of it. */
+export class Unconfirmed extends ShopError {
+  override readonly status = "unknown";
+  constructor(check: string, cause: unknown) {
+    const { reason, siteMessage } = failure(cause);
+    super(`The change may have been made, but it could not be checked. Call ${check} before you repeat anything. ${reason}`, undefined, siteMessage);
+  }
+}
+
+/** No answer, or a broken one: the site may have done what it was asked for all the same. */
+export const isUncertain = (e: ShopError) => e instanceof Unreachable || e instanceof SiteChanged || (e.http ?? 0) >= 500;
+
 /** Another process, or another call, is changing the same store. */
 export class Busy extends ShopError {
   override readonly status = "busy";

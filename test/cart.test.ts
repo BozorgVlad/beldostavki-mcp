@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { type Change, setAddress, updateCart } from "../src/cart.js";
+import { Blocked, LoginRequired, NotAttempted, ShopError, Unreachable } from "../src/errors.js";
+import { each, together } from "../src/stores/shared.js";
+import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Product } from "../src/stores/types.js";
+
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+const product = (id: string, extra: Partial<Product> = {}): Product => ({ id, name: `Product ${id}`, price: 2, byWeight: false, available: true, ...extra });
+const catalog: Record<string, Product> = {
+  milk: product("milk"), bread: product("bread"), eggs: product("eggs"),
+  few: product("few", { maxQuantity: 5 }),
+  box: product("box", { minQuantity: 6, step: 6, maxQuantity: 15 }),
+  gone: product("gone", { available: false }),
+  bananas: product("bananas", { byWeight: true, packKg: 1.2 }),
+  loose: product("loose", { byWeight: true }),
+  bag: product("bag", { bag: true }),
+};
+
+interface Fake {
+  cart?: Record<string, number>;
+  aside?: string[];
+  bags?: Record<string, number>;
+  /** Changes how a line of the cart looks. */
+  look?: (line: CartLine) => Partial<CartLine>;
+  addressRequired?: true;
+  /** Throws, or changes the cart in its own way. */
+  onPut?: (a: Amount, cart: Map<string, number>) => boolean | void;
+  onRemove?: () => boolean | void;
+  /** Called with the number of the read, from 1. */
+  onRead?: (n: number, cart: Map<string, number>) => void;
+  onLookup?: (id: string) => void;
+}
+/** A store that keeps a cart in memory. */
+function fakeStore({ cart: start = { bread: 1 }, aside = [], bags = {}, look = () => ({}), addressRequired, onPut, onRemove, onRead, onLookup }: Fake = {}) {
+  const cart = new Map(Object.entries(start));
+  const log: string[] = [];
+  let reads = 0;
+  let address = "home";
+  const shop = {
+    isId: (id: string) => /^[a-z]+$/.test(id),
+    async cart(signal: AbortSignal, { delivery = true, beforeChange = false } = {}): Promise<Cart> {
+      if (signal.aborted) throw new NotAttempted();
+      log.push(beforeChange ? "read before a change" : delivery ? "read with delivery" : "read");
+      onRead?.(++reads, cart);
+      const items = [...cart].map(([id, quantity]) => ({ id, name: `Product ${id}`, quantity, sum: quantity * 2 })).map((i) => ({ ...i, ...look(i) }));
+      return {
+        items, unavailable: aside.length ? aside.map((id) => ({ id, name: `Product ${id}`, available: false as const })) : undefined,
+        bags: Object.entries(bags).map(([id, quantity]) => ({ id, name: `Product ${id}`, quantity })),
+        goodsTotal: items.reduce((s, i) => s + i.sum, 0), delivery: delivery ? { price: 5 } : undefined, cartUrl: "https://example.by/cart", addressRequired, note: addressRequired && "Choose an address.",
+      } as Cart;
+    },
+    async products(ids: string[], signal?: AbortSignal) {
+      log.push(`look up ${ids}`);
+      return { products: await each(ids, async (id) => {
+        if (signal?.aborted) throw new NotAttempted();
+        onLookup?.(id);
+        const p = catalog[id];
+        if (!p) throw new ShopError("no such product", 404);
+        return p;
+      }) };
+    },
+    put: (amounts: Amount[], _before: Cart, signal?: AbortSignal) =>
+      each(amounts, async (a) => {
+        if (signal?.aborted) throw new NotAttempted();
+        log.push(`put ${a.id} ${a.quantity}${a.packKg ? ` of ${a.packKg} kg` : ""}`);
+        if (onPut?.(a, cart) !== true) cart.set(a.id, a.quantity);
+      }),
+    remove: (ids: string[], _before: Cart, signal?: AbortSignal) =>
+      together(ids, async () => {
+        if (signal?.aborted) throw new NotAttempted();
+        log.push(`remove ${ids}`);
+        if (onRemove?.() === true) return;
+        for (const id of ids) {
+          cart.delete(id);
+          if (aside.includes(id)) aside.splice(aside.indexOf(id), 1);
+        }
+      }),
+    async deliveryAddress(): Promise<DeliveryAddress> {
+      return { type: "delivery", active: { id: address, address: `${address} street` }, saved: [{ id: "home" }, { id: "work" }], branch: "Branch" };
+    },
+    async chooseAddress(id: string) {
+      log.push(`choose ${id}`);
+      address = id;
+    },
+  };
+  return { shop: shop as unknown as AddressStore, cart, log, aside, writes: () => log.filter((l) => /^(put|remove|choose)/.test(l)) };
+}
+type Lock = <T>(store: unknown, work: () => Promise<T>) => Promise<T>;
+const lock: Lock = (_store, work) => work();
+const signal = new AbortController().signal;
+const list = (changes: Record<string, number>): Change[] => Object.entries(changes).map(([id, quantity]) => ({ id, quantity }));
+const update = async (fake: { shop: AddressStore }, changes: Record<string, number>, options = {}) => plain(await updateCart("green", fake.shop, list(changes), signal, { lock, ...options }));
+const statuses = (r: any) => (r.problems ?? []).map((p: any) => [p.id, p.status, p.quantity]);
+
+test("amounts are final, other lines stay, and the answer holds no full cart", async () => {
+  const fake = fakeStore({ cart: { bread: 1, eggs: 2, milk: 9 } });
+  const r = await update(fake, { milk: 3, bananas: 2, bread: 0 });
+  assert.deepEqual([...fake.cart], [["eggs", 2], ["milk", 3], ["bananas", 2]]);
+  assert.deepEqual(r, {
+    store: "green",
+    done: [{ id: "milk", name: "Product milk", quantity: 3, sum: 6 }, { id: "bananas", name: "Product bananas", quantity: 2, sum: 4 }, { id: "bread", name: "Product bread", quantity: 0 }],
+    otherItems: 1, goodsTotal: 14, delivery: { price: 5 }, cartUrl: "https://example.by/cart",
+  });
+  // The delivery terms are asked for once, at the end.
+  assert.deepEqual(fake.log, ["read before a change", "look up milk,bananas", "put milk 3", "put bananas 2 of 1.2 kg", "read", "remove bread", "read with delivery"]);
+});
+
+test("a repeated call writes nothing", async () => {
+  const fake = fakeStore({ cart: { milk: 3 } });
+  const r = await update(fake, { milk: 3, eggs: 0 });
+  assert.deepEqual([r.done.length, r.problems, fake.log], [2, undefined, ["read before a change"]]);
+});
+
+test("what cannot be ordered is not sent, and says why", async () => {
+  const fake = fakeStore();
+  const r = await update(fake, { few: 9, box: 3, gone: 1, loose: 1, bag: 2, nothing: 1, milk: 1 });
+  assert.deepEqual(fake.writes(), ["put few 5", "put milk 1"]);
+  assert.deepEqual(r.done.map((d: any) => d.id), ["milk"]);
+  assert.deepEqual(r.problems.map((p: any) => [p.id, p.status, p.quantity, p.reason]), [
+    ["few", "adjusted", 5, "at most 5 can be ordered"],
+    ["box", "failed", 0, "sold from 6"],
+    ["gone", "failed", 0, "out of stock"],
+    ["loose", "failed", 0, "the weight of a pack is unknown, so it cannot be ordered"],
+    ["bag", "failed", 0, "The store counts the bags itself."],
+    ["nothing", "failed", 0, "no such product"],
+  ]);
+  assert.equal(r.problems[0].name, "Product few");
+});
+
+test("a store that answers OK and does something else is caught", async () => {
+  const fake = fakeStore({ onPut: (a, cart) => (a.id === "milk" ? true : a.id === "eggs" ? (cart.set("eggs", 4), true) : undefined) });
+  const r = await update(fake, { milk: 1, eggs: 3 });
+  assert.deepEqual(statuses(r), [["milk", "failed", 0], ["eggs", "adjusted", 4]]);
+  assert.match(r.problems[0].reason, /did not apply/);
+  assert.match(r.problems[1].reason, /changed the quantity itself/);
+});
+
+test("nothing is removed when something could not be added", async () => {
+  const fake = fakeStore({ cart: { bread: 1 } });
+  const r = await update(fake, { bread: 0, gone: 1 });
+  assert.deepEqual([...fake.cart], [["bread", 1]]);
+  assert.deepEqual(statuses(r), [["bread", "not_attempted", 1], ["gone", "failed", 0]]);
+  assert.match(r.problems[0].reason, /Kept/);
+});
+
+test("a write without an answer is unknown, unless the cart shows it", async () => {
+  const lost = fakeStore({ onPut: () => { throw new Unreachable("green"); } });
+  assert.deepEqual(statuses(await update(lost, { milk: 1, eggs: 1 })), [["milk", "unknown", 0], ["eggs", "not_attempted", 0]]);
+  // Never repeated.
+  assert.deepEqual(lost.writes(), ["put milk 1"]);
+
+  const landed = fakeStore({ onPut: (a, cart) => { cart.set(a.id, a.quantity); throw new ShopError("HTTP 500", 500); } });
+  assert.equal((await update(landed, { milk: 1 })).problems, undefined);
+
+  const refused = fakeStore({ onPut: () => { throw new ShopError("Refused.", 422, "Нельзя"); } });
+  const { problems } = await update(refused, { milk: 1 });
+  assert.deepEqual([problems[0].status, problems[0].reason, problems[0].siteMessage], ["failed", "Refused.", "Нельзя"]);
+});
+
+test("a product whose lookup got no answer was not written, so it is not unknown", async () => {
+  const fake = fakeStore({ onLookup: (id) => { if (id === "eggs") throw new Unreachable("green"); } });
+  const r = await update(fake, { milk: 1, eggs: 1, few: 1 });
+  assert.deepEqual([r.done.length, statuses(r)], [1, [["eggs", "failed", 0], ["few", "not_attempted", 0]]]);
+});
+
+test("a cart that cannot be read after a write is unknown, not a success", async () => {
+  for (const error of [new Unreachable("green"), new Blocked("green"), new LoginRequired("green")]) {
+    const fake = fakeStore({ onRead: (n) => { if (n > 1) throw error; } });
+    await assert.rejects(update(fake, { milk: 1 }), (e: ShopError) => e.status === "unknown" && /Call get_cart before/.test(e.message) && e.message.includes(error.message));
+  }
+});
+
+test("a cart that cannot be read or has no address is not touched", async () => {
+  const fake = fakeStore({ addressRequired: true });
+  await assert.rejects(update(fake, { milk: 1 }), (e: ShopError) => e.status === "address_required" && e.message === "Choose an address.");
+  const signedOut = fakeStore({ onRead: () => { throw new LoginRequired("green"); } });
+  await assert.rejects(update(signedOut, { milk: 1 }), LoginRequired);
+  assert.deepEqual([...fake.writes(), ...signedOut.writes()], []);
+});
+
+test("wrong ids and repeated ids are refused before any request", async () => {
+  const fake = fakeStore();
+  await assert.rejects(update(fake, { "149747": 1 }), /not an id of green/);
+  await assert.rejects(updateCart("green", fake.shop, [{ id: "milk", quantity: 1 }, { id: "milk", quantity: 2 }], signal, { lock }), /twice/);
+  assert.deepEqual(fake.log, []);
+});
+
+test("lines that others changed are named, goods set aside too", async () => {
+  const fake = fakeStore({ cart: { bread: 1, eggs: 2 }, aside: ["gone"], onRead: (n, cart) => { if (n === 2) { cart.delete("eggs"); cart.set("few", 1); cart.delete("bread"); fake.aside.push("bread"); } } });
+  const r = await update(fake, { milk: 1 });
+  assert.deepEqual(r.otherChanges, [
+    { id: "bread", name: "Product bread", was: 1, outOfStock: true },
+    { id: "eggs", name: "Product eggs", was: 2, quantity: 0 },
+    { id: "few", name: "Product few", was: 0, quantity: 1 },
+  ]);
+  assert.deepEqual(r.unavailable, ["Product gone", "Product bread"]);
+});
+
+test("goods set aside can be removed, and are not a success when asked for", async () => {
+  const fake = fakeStore({ cart: {}, aside: ["gone", "milk"] });
+  assert.deepEqual((await update(fake, { gone: 0 })).done, [{ id: "gone", name: "Product gone", quantity: 0 }]);
+  const r = await update(fake, { milk: 1 });
+  assert.deepEqual(statuses(r), [["milk", "failed", 1]]);
+  assert.match(r.problems[0].reason, /out of stock/);
+});
+
+test("when the time ends, the cart is still checked and the rest is not attempted", async () => {
+  const stop = new AbortController();
+  const fake = fakeStore({ onPut: () => stop.abort() });
+  const r = plain(await updateCart("green", fake.shop, list({ milk: 1, eggs: 1 }), stop.signal, { lock }));
+  assert.deepEqual([r.done.map((d: any) => d.id), statuses(r)], [["milk"], [["eggs", "not_attempted", 0]]]);
+  assert.equal(fake.log.at(-1), "read with delivery");
+});
+
+test("a slow lookup leaves time to write what is known", async () => {
+  const fake = fakeStore();
+  const { products } = fake.shop;
+  fake.shop.products = async (ids, given) => {
+    const first = await products(ids.slice(0, 1), given);
+    await new Promise((resolve) => given!.addEventListener("abort", resolve));
+    return { products: [...first.products, ...(await products(ids.slice(1), given)).products] };
+  };
+  const waiting = setTimeout(() => {}, 5_000);
+  const r = await update(fake, { milk: 1, eggs: 1 }, { lookupMs: 20 });
+  clearTimeout(waiting);
+  assert.deepEqual([r.done.map((d: any) => d.id), statuses(r)], [["milk"], [["eggs", "not_attempted", 0]]]);
+});
+
+test("the whole change happens inside the lock", async () => {
+  const fake = fakeStore();
+  const locked = async <T>(_store: unknown, work: () => Promise<T>, options?: { signal?: AbortSignal }) => {
+    // So that waiting for the lock ends with the time of the call.
+    assert.ok(options?.signal);
+    fake.log.push("lock");
+    try {
+      return await work();
+    } finally {
+      fake.log.push("unlock");
+    }
+  };
+  await update(fake, { milk: 1 }, { lock: locked });
+  await setAddress("green", fake.shop, "work", signal, { lock: locked });
+  assert.deepEqual(fake.log.filter((l) => /lock|put|choose/.test(l)), ["lock", "put milk 1", "unlock", "lock", "choose work", "unlock"]);
+  assert.deepEqual([fake.log[0], fake.log.at(-1)], ["lock", "unlock"]);
+});
+
+test("a new address is checked, and the cart tells what it changed", async () => {
+  const fake = fakeStore({ cart: { bread: 1, eggs: 2 }, onRead: (n, cart) => { if (n === 2) { cart.delete("eggs"); fake.aside.push("eggs"); } } });
+  assert.deepEqual(plain(await setAddress("green", fake.shop, "work", signal, { lock })), {
+    store: "green", type: "delivery", active: { id: "work", address: "work street" }, branch: "Branch",
+    cartChanges: [{ id: "eggs", name: "Product eggs", was: 2, outOfStock: true }], goodsTotal: 2, goodsTotalBefore: 6, delivery: { price: 5 },
+  });
+});
+
+test("the active address is left alone, an unknown one is refused", async () => {
+  const fake = fakeStore();
+  assert.equal(((await setAddress("green", fake.shop, "home", signal, { lock })) as any).unchanged, true);
+  await assert.rejects(setAddress("green", fake.shop, "nope", signal, { lock }), /no saved address/);
+  assert.deepEqual(fake.log, []);
+});
+
+test("an address that did not switch is an error, a lost answer is checked", async () => {
+  const ignored = fakeStore();
+  ignored.shop.chooseAddress = async () => {};
+  await assert.rejects(setAddress("green", ignored.shop, "work", signal, { lock }), /did not switch/);
+
+  const landed = fakeStore();
+  const choose = landed.shop.chooseAddress;
+  landed.shop.chooseAddress = async (id) => { await choose(id); throw new Unreachable("green"); };
+  assert.equal(((await setAddress("green", landed.shop, "work", signal, { lock })) as any).active.id, "work");
+
+  // Without an answer the switch may still come.
+  const late = fakeStore();
+  late.shop.chooseAddress = async () => { throw new Unreachable("green"); };
+  await assert.rejects(setAddress("green", late.shop, "work", signal, { lock }), (e: ShopError) => e.status === "unknown" && /get_delivery_address/.test(e.message));
+
+  const refused = fakeStore();
+  refused.shop.chooseAddress = async () => { throw new ShopError("Refused.", 422); };
+  await assert.rejects(setAddress("green", refused.shop, "work", signal, { lock }), /Refused/);
+});
+
+test("a switched address is not hidden by a cart that could not be read", async () => {
+  const fake = fakeStore({ onRead: (n) => { if (n > 1) throw new Unreachable("green"); } });
+  const r = plain(await setAddress("green", fake.shop, "work", signal, { lock }));
+  assert.equal(r.active.id, "work");
+  assert.match(r.note, /Call get_cart/);
+});
+
+test("a swap keeps the old product when the new one did not get its amount", async () => {
+  const swap = async (options: Fake) => {
+    const fake = fakeStore({ cart: { bread: 1, milk: 1 }, ...options });
+    const r = await update(fake, { bread: 0, milk: 4 });
+    return [fake.cart.has("bread"), statuses(r).map((s: any) => s.slice(0, 2))];
+  };
+  const kept = ["bread", "not_attempted"];
+  assert.deepEqual(await swap({ onPut: () => { throw new ShopError("Refused.", 422); } }), [true, [kept, ["milk", "failed"]]]);
+  assert.deepEqual(await swap({ onPut: () => true }), [true, [kept, ["milk", "failed"]]]);
+  assert.deepEqual(await swap({ look: ({ id }) => (id === "milk" ? { available: false } : {}) }), [true, [kept, ["milk", "failed"]]]);
+  // Added, but its amount was refused.
+  assert.deepEqual(await swap({ onPut: (_a, cart) => { cart.set("milk", 2); throw new ShopError("Refused.", 422); } }), [true, [kept, ["milk", "adjusted"]]]);
+  // Fewer than asked for, but some.
+  assert.deepEqual(await swap({ onPut: (_a, cart) => (cart.set("milk", 3), true) }), [false, [["milk", "adjusted"]]]);
+});
+
+test("a cut to the limit of the store is a whole number of steps, and is said again when repeated", async () => {
+  const fake = fakeStore({ cart: { bread: 1 } });
+  const wanted = { box: 18, few: 9, bread: 0 };
+  const first = await update(fake, wanted);
+  assert.deepEqual([...fake.cart], [["box", 12], ["few", 5]]);
+  assert.deepEqual(first.problems.map((p: any) => p.reason), ["at most 12 can be ordered", "at most 5 can be ordered"]);
+  const count = fake.writes().length;
+  assert.deepEqual((await update(fake, wanted)).problems, first.problems);
+  assert.equal(fake.writes().length, count);
+  // Already at the limit is good enough for a swap.
+  const full = fakeStore({ cart: { bread: 1, few: 5 } });
+  await update(full, { few: 9, bread: 0 });
+  assert.deepEqual([...full.cart], [["few", 5]]);
+});
+
+test("a line that is still there is never reported as removed", async () => {
+  // Weighed goods without a pack size have no quantity.
+  const fake = fakeStore({ cart: { loose: 1, eggs: 1 }, look: ({ id }) => (id === "loose" ? { quantity: undefined } : {}), onRemove: () => true });
+  const r = await update(fake, { loose: 0 });
+  assert.deepEqual([r.done, r.problems[0].status, r.problems[0].reason], [[], "failed", "The store did not apply the change."]);
+
+  const aside = fakeStore({ aside: ["gone"], onRemove: () => true });
+  assert.deepEqual((await update(aside, { gone: 0 })).done, []);
+
+  const vanished = fakeStore({ cart: { loose: 1 }, look: () => ({ quantity: undefined }), onRead: (n, cart) => { if (n === 2) cart.delete("loose"); } });
+  assert.deepEqual((await update(vanished, { milk: 1 })).otherChanges, [{ id: "loose", name: "Product loose", quantity: 0 }]);
+});
+
+test("bags stay as they are, and nobody says otherwise", async () => {
+  const fake = fakeStore({ bags: { bag: 2 } });
+  for (const quantity of [0, 5]) {
+    const r = await update(fake, { bag: quantity });
+    assert.deepEqual([r.done, statuses(r), r.problems[0].reason], [[], [["bag", "failed", 2]], "The store counts the bags itself."]);
+  }
+  assert.deepEqual(fake.writes(), []);
+});
+
+test("goods that ran out are named, also when they stay among the others", async () => {
+  const fake = fakeStore({ cart: { bread: 1, milk: 1 }, look: ({ id }) => (id === "bread" ? { available: false } : {}) });
+  const r = await update(fake, { milk: 1, bread: 1 });
+  assert.deepEqual(statuses(r), [["bread", "failed", 1]]);
+  assert.deepEqual((await update(fake, { milk: 1 })).unavailable, ["Product bread"]);
+});
+
+test("any error after a write is unknown, not failed", async () => {
+  for (const options of [{ onRead: (n: number) => { if (n > 1) throw new TypeError("bug"); } }, { onPut: () => { throw new TypeError("bug"); } }]) {
+    const silent = mock.method(console, "error", () => {});
+    await assert.rejects(update(fakeStore(options), { milk: 1 }), (e: ShopError) => e.status === "unknown" && !e.message.includes("bug"));
+    // The cause is in the log.
+    assert.equal(silent.mock.callCount(), 1);
+    silent.mock.restore();
+  }
+});
+
+test("no removal starts after the time of the call", async () => {
+  const stop = new AbortController();
+  const fake = fakeStore({ cart: { bread: 1 }, onPut: () => stop.abort() });
+  const r = plain(await updateCart("green", fake.shop, list({ milk: 1, bread: 0 }), stop.signal, { lock }));
+  assert.deepEqual([r.done.map((d: any) => d.id), statuses(r), fake.cart.get("bread")], [["milk"], [["bread", "not_attempted", 1]], 1]);
+});
