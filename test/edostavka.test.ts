@@ -160,8 +160,8 @@ test("null is as unknown as a missing field", async () => {
   assert.equal(product.maxQuantity, undefined);
   assert.deepEqual(details.properties, {});
   const orders = await shop.orders(3);
-  assert.equal(orders[0]!.products[0]!.quantity, undefined);
-  assert.deepEqual(orders.map((o) => o.status), [undefined, "could not be read", "could not be read"]);
+  assert.equal(orders[0]!.products![0]!.quantity, undefined);
+  assert.deepEqual(orders.map((o) => Boolean(o.error)), [false, true, true]);
 });
 
 test("an unexpected profile neither hides the results nor means signed out", async () => {
@@ -185,7 +185,7 @@ test("a size the site keeps apart from the name is put back", async () => {
   assert.deepEqual([cheese.name, cheese.unitPrice, cheese.adultsOnly], ["Сыр полутвердый Брест-Литовск Классический, 45%, 200 г", "26.95/kg", undefined]);
   assert.deepEqual([eggs.name, eggs.adultsOnly], ["Яйца перепелиные вареные в маринаде, 150 г", true]);
   assert.equal(potato.name, "Картофель 1 кг");
-  assert.equal((await shop.orders(1))[0]!.products[0]!.name, "Яйца куриные Omegga3 С1, 10 шт");
+  assert.equal((await shop.orders(1))[0]!.products![0]!.name, "Яйца куриные Omegga3 С1, 10 шт");
 });
 
 test("a unit price counted per gram is not shown as one per kilogram", async () => {

@@ -175,7 +175,7 @@ test("orders come newest first, with the Minsk date and no personal data", async
 
 test("one broken order keeps the others", async () => {
   const orders = await fakeSite({ intercept: ({ path }) => (path === "orders/7" ? json({}, 404) : undefined) }).shop.orders(2);
-  assert.equal(orders[0]!.status, "could not be read");
+  assert.ok(orders[0]!.error);
   assert.equal(orders[1]!.goodsTotal, 9);
 });
 
@@ -416,6 +416,6 @@ test("orders read before the time ended are kept", async () => {
   const time = new AbortController();
   const { shop } = fakeSite({ intercept: ({ path }) => (path === "orders/7" && time.abort(), undefined) });
   const orders = await shop.orders(2, time.signal);
-  assert.equal(orders[0]!.products.length, 1);
-  assert.match(orders[1]!.status!, /not read/);
+  assert.equal(orders[0]!.products!.length, 1);
+  assert.match(orders[1]!.error!, /ran out of time/);
 });

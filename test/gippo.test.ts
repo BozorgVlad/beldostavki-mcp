@@ -180,12 +180,12 @@ test("a card gives the limit in packs, and a missing product is said plainly", a
 test("one broken order keeps the others, and time running out keeps what was read", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET shop/orders/o2" ? json({ id: "o2" }) : undefined) });
   const orders = await shop.orders(2);
-  assert.equal(orders[0]!.products.length, 2);
-  assert.match(orders[1]!.status!, /could not be read/);
+  assert.equal(orders[0]!.products!.length, 2);
+  assert.match(orders[1]!.error!, /no basket.products/);
 
   const time = new AbortController();
   const late = fakeSite({ intercept: (r) => (r === "GET shop/orders/o1" && time.abort(), undefined) });
-  assert.match((await late.shop.orders(2, time.signal))[1]!.status!, /not read/);
+  assert.match((await late.shop.orders(2, time.signal))[1]!.error!, /ran out of time/);
 });
 
 test("a missing quantity is an error for goods in the cart and unknown for goods set aside", async () => {
@@ -211,7 +211,7 @@ test("an empty order or one without product ids is a broken order", async () => 
       : r === "GET shop/orders/noid" ? json({ basket: { products: [{ title: "A" }] } })
       : undefined,
   });
-  assert.deepEqual((await shop.orders(3)).map((o) => o.status), ["ready", "could not be read", "could not be read"]);
+  assert.deepEqual((await shop.orders(3)).map((o) => [o.status, Boolean(o.error)]), [["ready", false], [undefined, true], [undefined, true]]);
 });
 
 test("a limit in kilograms does not pass for packs when the pack size is unknown", async () => {

@@ -65,7 +65,7 @@ export async function eachOrder<T>(raw: T[], dateOf: (raw: T) => string | undefi
     } catch (e) {
       if (!(e instanceof ShopError) || e instanceof LoginRequired || e instanceof Unreachable) throw e;
       first ??= e;
-      orders.push({ date: dateOf(r), status: e instanceof NotAttempted ? "not read: the time of the call ran out" : "could not be read", products: [] });
+      orders.push({ date: dateOf(r), error: e.message });
     }
   }
   if (first && !read) throw first;

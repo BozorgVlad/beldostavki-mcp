@@ -251,7 +251,7 @@ export class Green implements Store {
       type: isPickup(user) ? "pickup" : !user.deliveryAddress ? "not chosen" : user.deliveryTypeId === "express" ? "express" : "delivery",
       active: active ? addressView(active) : null,
       saved: saved.map(addressView),
-      store: await this.#storeName(ctx.storeId),
+      branch: await this.#storeName(ctx.storeId),
       note: noteFor(ctx),
     };
   }

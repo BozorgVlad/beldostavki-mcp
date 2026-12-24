@@ -177,7 +177,7 @@ test("a card gives the limit in packs, and a missing product is said plainly", a
 test("pickup uses its own store, an address outside the zones keeps the saved one", async () => {
   const pickup = fakeSite({ user: { deliveryTypeId: "take_away", pickUpStoreId: 21 }, zoneStore: 2 });
   const view = await pickup.shop.deliveryAddress!();
-  assert.deepEqual([view.type, view.active, view.store], ["pickup", null, "пр. Партизанский 182"]);
+  assert.deepEqual([view.type, view.active, view.branch], ["pickup", null, "пр. Партизанский 182"]);
   await pickup.shop.search(["товар"], options);
   assert.equal(pickup.seen.find((s) => s.path === "products")!.query.get("storeId"), "21");
 
@@ -214,8 +214,9 @@ test("one broken order keeps the others, bags are left out", async () => {
   const bag = product(99, { title: "Пакет-майка", categoriesIds: [905] });
   const { shop } = fakeSite({ intercept: (r) => (r === "GET orders" ? json({ items: [{ id: 1, submitDateTime: "2026-11-08T22:30:00Z" }, { id: 2, shortProducts: [product(1), bag] }] }) : undefined) });
   const orders = await shop.orders(2);
-  assert.deepEqual([orders[0]!.date, orders[0]!.status], ["2026-11-09", "could not be read"]);
-  assert.deepEqual(orders[1]!.products.map((p) => p.id), ["1"]);
+  assert.deepEqual([orders[0]!.date, orders[0]!.status, orders[0]!.products], ["2026-11-09", undefined, undefined]);
+  assert.match(orders[0]!.error!, /no shortProducts/);
+  assert.deepEqual(orders[1]!.products!.map((p) => p.id), ["1"]);
 });
 
 test("control characters never leave an address", async () => {
@@ -236,6 +237,6 @@ test("ids and quantities are checked, not passed on as they are", async () => {
   // Grams must not pass for packs.
   assert.equal((await shop.product("5")).product.maxQuantity, undefined);
   const orders = await shop.orders(2);
-  assert.equal(orders[0]!.products[0]!.quantity, undefined);
-  assert.equal(orders[1]!.status, "could not be read");
+  assert.equal(orders[0]!.products![0]!.quantity, undefined);
+  assert.match(orders[1]!.error!, /no product id/);
 });

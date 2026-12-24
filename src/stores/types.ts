@@ -69,7 +69,9 @@ export interface Order {
   /** A cancelled order is not a purchase. */
   status?: string | undefined;
   goodsTotal?: number | undefined;
-  products: { id: string; name: string; quantity?: number | undefined }[];
+  products?: { id: string; name: string; quantity?: number | undefined }[] | undefined;
+  /** Why this order has no products here. */
+  error?: string | undefined;
 }
 
 export type QueryResult = { query: string } & (

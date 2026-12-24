@@ -248,7 +248,7 @@ export class Gippo implements Store {
       type: !ctx.chosen ? "not chosen" : address ? "delivery" : "pickup",
       active: address ? addressView(address) : null,
       saved: saved.map(addressView),
-      store: clean(ctx.market.address ?? ctx.market.title, 200),
+      branch: clean(ctx.market.address ?? ctx.market.title, 200),
       note: noteFor(ctx),
     };
   }
