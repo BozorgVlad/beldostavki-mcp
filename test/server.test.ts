@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { test } from "node:test";
+import { parseStores } from "../src/stores-flag.js";
+
+const entry = join(import.meta.dirname, "../src/index.js");
+
+/** Runs the real server with an empty home folder, so no saved login is used. No test here may send a request. */
+async function withServer(args: string[], work: (request: (method: string, params: object) => Promise<any>) => Promise<void>) {
+  const home = mkdtempSync(join(tmpdir(), "beldostavki-test-"));
+  const server = spawn(process.execPath, [entry, ...args], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "inherit"] });
+  const exited = new Promise((resolve) => server.once("exit", resolve));
+  try {
+    const lines = createInterface({ input: server.stdout })[Symbol.asyncIterator]();
+    let id = 0;
+    const send = (message: object) => server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    const request = async (method: string, params: object) => {
+      send({ id: ++id, method, params });
+      return JSON.parse((await lines.next()).value!).result;
+    };
+    await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    send({ method: "notifications/initialized" });
+    await work(request);
+    server.stdin.end();
+    assert.equal(await exited, 0);
+  } finally {
+    server.kill();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+test("--stores limits the stores and refuses unknown names", () => {
+  assert.deepEqual(parseStores([]), ["edostavka", "gippo", "green"]);
+  assert.deepEqual(parseStores(["--stores", "green,gippo"]), ["gippo", "green"]);
+  assert.deepEqual(parseStores(["--stores=edostavka"]), ["edostavka"]);
+  assert.throws(() => parseStores(["--stores", "evroopt"]), /Unknown store "evroopt".*edostavka, gippo, green/);
+  assert.throws(() => parseStores(["--stores"]), /needs a list/);
+  assert.throws(() => parseStores(["--store", "green"]), /Unknown argument/);
+});
+
+test("the server offers the reading tools with plain schemas", { timeout: 20_000 }, () =>
+  withServer([], async (request) => {
+    const { tools } = await request("tools/list", {});
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products"]);
+    assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
+    assert.ok(tools.filter((t: any) => t.name !== "login").every((t: any) => t.annotations.readOnlyHint));
+    // The definitions are in the context of every conversation.
+    assert.ok(JSON.stringify(tools).length < 8_000, `${JSON.stringify(tools).length} characters`);
+
+    const cart = await request("tools/call", { name: "get_cart", arguments: {} });
+    assert.equal(cart.isError, true);
+    const { stores } = JSON.parse(cart.content[0].text);
+    assert.deepEqual(Object.entries(stores).map(([name, s]: any) => [name, s.status]), [["edostavka", "login_required"], ["gippo", "login_required"], ["green", "login_required"]]);
+
+    const wrong = await request("tools/call", { name: "get_product", arguments: { store: "gippo", id: "149747" } });
+    assert.equal(wrong.isError, true);
+    assert.match(wrong.content[0].text, /not a gippo id/i);
+  }));
+
+test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>
+  withServer(["--stores", "edostavka"], async (request) => {
+    const { tools } = await request("tools/list", {});
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products"]);
+    assert.doesNotMatch(JSON.stringify(tools.map((t: any) => t.inputSchema)), /gippo|green/);
+  }));
