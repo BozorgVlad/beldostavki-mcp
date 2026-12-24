@@ -231,3 +231,12 @@ test("ids and quantities are checked, not passed on as they are", async () => {
   assert.equal(orders[0]!.products![0]!.quantity, undefined);
   assert.match(orders[1]!.error!, /no product id/);
 });
+
+test("prices of many products take one request, a missing one is named", async () => {
+  const { shop, seen } = fakeSite();
+  const { products } = await shop.products(["2", "404", "1"]);
+  assert.deepEqual(products.map((o) => ("error" in o ? o.error.http : o.value.id)), ["2", 404, "1"]);
+  assert.equal(seen.filter((s) => s.path.startsWith("products")).length, 1);
+  assert.equal(seen.find((s) => s.path === "products")!.query.get("storeId"), "21");
+  assert.equal(await shop.delivery(), null);
+});

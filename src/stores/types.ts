@@ -1,4 +1,4 @@
-import type { Failure } from "../errors.js";
+import type { Failure, ShopError } from "../errors.js";
 
 export const STORES = ["edostavka", "gippo", "green"] as const;
 export type StoreName = (typeof STORES)[number];
@@ -88,12 +88,19 @@ export interface SearchResult {
   results: QueryResult[];
 }
 
+/** What became of one item of a batch. */
+export type Outcome<T> = { value: T } | { error: ShopError };
+
 export interface Store {
   isId(id: string): boolean;
   signedIn(signal?: AbortSignal): Promise<boolean>;
   search(queries: string[], options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   /** `details` holds what only the product card has: ingredients, nutrition, reviews. */
   product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string | undefined }>;
+  /** Prices and stock of many products, one outcome for each id. */
+  products(ids: string[], signal?: AbortSignal): Promise<{ products: Outcome<Product>[]; note?: string | undefined }>;
   cart(signal?: AbortSignal): Promise<Cart>;
+  /** Delivery terms that do not depend on what is in the cart now; null when the store reports none. */
+  delivery(signal?: AbortSignal): Promise<object | null>;
   orders(last: number, signal?: AbortSignal): Promise<Order[]>;
 }

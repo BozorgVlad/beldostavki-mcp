@@ -1,7 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { clean, day, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -158,8 +158,7 @@ export class Edostavka implements Store {
   }
 
   async product(id: string, signal?: AbortSignal) {
-    const { product: p, review } = await found("edostavka", this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, signal }));
-    if (!p) throw new SiteChanged("edostavka", "no product");
+    const { product: p, review } = await this.#card(id, signal);
     const properties = [...(p.additionalProperties ?? []).flatMap((g) => g.groupProperty ?? []), ...(p.customPropertyGroup ?? [])];
     return {
       product: toProduct(p),
@@ -181,6 +180,25 @@ export class Edostavka implements Store {
     };
   }
 
+  /**
+   * One request for each product, and the site may need seconds for it. Products of a search made in the
+   * last minutes need none: the search holds the same fields, and an agent compares what it has just found.
+   * The cards are cached too, so a call that ran out of time goes on where it stopped when it is repeated.
+   */
+  async products(ids: string[], signal?: AbortSignal) {
+    // Asked before the cards: one of them may find that a refused login works again, but the cached prices are a guest's.
+    const guest = this.api.asGuest;
+    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).map((p) => [String(p.productId), p]));
+    const products = await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, true)).product));
+    return { products, note: guest ? GUEST : await this.#note(signal) };
+  }
+
+  async #card(id: string, signal?: AbortSignal, cache = false): Promise<{ product: RawProduct; review?: RawReviews | undefined }> {
+    const { product, review } = await found("edostavka", this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, cache, signal }));
+    if (!product) throw new SiteChanged("edostavka", "no product");
+    return { product, review };
+  }
+
   async cart(signal?: AbortSignal): Promise<Cart> {
     const b = await this.api.call<RawBasket>("GET", "basket", { signal });
     const available = list("edostavka", b?.availableItems, "availableItems");
@@ -189,7 +207,15 @@ export class Edostavka implements Store {
       const p = toProduct(raw);
       return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount == null ? undefined : round2(p.price * amount));
     };
-    const { delivery, note } = await this.#delivery(b.expressDeliveryPrice, signal);
+    let delivery: object | null = null;
+    let note: string | undefined;
+    try {
+      delivery = await this.#terms(b.expressDeliveryPrice, signal);
+    } catch (e) {
+      // The cart itself is already known.
+      if (!(e instanceof ShopError)) throw e;
+      note = `The delivery terms are unknown. ${e.message}`;
+    }
     return {
       items: available.map((p) => line(p, number("edostavka", p.quantityInfo?.quantityInBasket, "quantityInBasket"))),
       unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false })) : undefined,
@@ -200,25 +226,22 @@ export class Edostavka implements Store {
     };
   }
 
+  async delivery(signal?: AbortSignal) {
+    const b = await this.api.call<RawBasket>("GET", "basket", { signal });
+    return this.#terms(b?.expressDeliveryPrice, signal);
+  }
+
   /** The site keeps the minimum order in every slot, about 58 KB for a few numbers. */
-  async #delivery(expressPrice: number | undefined, signal?: AbortSignal): Promise<Pick<Cart, "delivery" | "note">> {
-    try {
-      const slots = await this.api.call<RawSlots>("GET", "basket/slots", { signal });
-      const minimums = (s: RawSlots["standard"]) =>
-        [...new Set((Array.isArray(s) ? s : []).flatMap((x) => (typeof x?.minOrderAmount === "number" ? [x.minOrderAmount] : [])))].sort((a, b) => a - b);
-      const [standard, express] = [minimums(slots?.standard), minimums(slots?.express)];
-      if (!standard.length && !express.length) return { delivery: null };
-      return {
-        delivery: {
-          standard: standard.length ? { minOrder: standard } : undefined,
-          express: express.length ? { price: expressPrice, minOrder: express } : undefined,
-        },
-      };
-    } catch (e) {
-      // The cart itself is already known.
-      if (e instanceof ShopError) return { delivery: null, note: `The delivery terms are unknown. ${e.message}` };
-      throw e;
-    }
+  async #terms(expressPrice: number | undefined, signal?: AbortSignal): Promise<object | null> {
+    const slots = await this.api.call<RawSlots>("GET", "basket/slots", { signal });
+    const minimums = (s: RawSlots["standard"]) =>
+      [...new Set((Array.isArray(s) ? s : []).flatMap((x) => (typeof x?.minOrderAmount === "number" ? [x.minOrderAmount] : [])))].sort((a, b) => a - b);
+    const [standard, express] = [minimums(slots?.standard), minimums(slots?.express)];
+    if (!standard.length && !express.length) return null;
+    return {
+      standard: standard.length ? { minOrder: standard } : undefined,
+      express: express.length ? { price: expressPrice, minOrder: express } : undefined,
+    };
   }
 
   /** Products only: the address and recipient in the raw order are never returned. */

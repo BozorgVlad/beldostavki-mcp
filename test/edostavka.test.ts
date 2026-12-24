@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { SiteChanged } from "../src/errors.js";
 import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { Edostavka } from "../src/stores/edostavka.js";
@@ -200,4 +200,71 @@ test("a unit price counted per gram is not shown as one per kilogram", async () 
   });
   const products = ((await shop.search(["чай"], options)).results[0] as { products: any[] }).products;
   assert.deepEqual(products.map((p) => p.unitPrice), ["257.23/kg", "37.9/kg", "25/kg"]);
+});
+
+test("prices of products just found need no request, others are read one by one", async () => {
+  const other = { ...sourCream, productId: 7, price: { discountedPrice: 9 } };
+  const { shop, seen } = shopWith({ "search/full": search, "product/7": { product: other } });
+  await shop.search(["сметана"], options);
+  const { products } = await shop.products(["1357000", "7", "8"]);
+  assert.deepEqual(products.map((o) => ("error" in o ? o.error.http : o.value.price)), [3.81, 9, 404]);
+  const cards = () => seen.map((s) => s.path).filter((p) => p.startsWith("product/"));
+  assert.deepEqual(cards(), ["product/7", "product/8"]);
+  // A repeated call goes on where the first one stopped; a card asked for by itself is always fresh.
+  await shop.products(["7"]);
+  assert.equal(cards().length, 2);
+  await shop.product("7");
+  assert.equal(cards().length, 3);
+  // After a login the prices may be those of another address.
+  shop.forgetSearches();
+  await shop.products(["1357000"]);
+  assert.equal(seen.at(-2)!.path, "product/1357000");
+});
+
+test("prices found as a guest are not passed off as those of the user", async () => {
+  let token: string | undefined = "refused";
+  let now = 1_000_000;
+  const clock = mock.method(Date, "now", () => now);
+  try {
+    const price = (n: number) => ({ ...sourCream, price: { discountedPrice: n } });
+    let works = false;
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).searchParams.get("path");
+      if (!path) return new Response("", { headers: { "set-cookie": "apiToken=guest; Path=/" } });
+      const own = (init.headers as Record<string, string>).Cookie !== "apiToken=guest";
+      if (own && !works) return json([], 401);
+      if (path === "search/full") return json({ listing: { products: [price(10)] } });
+      return json(path === "user/short-profile" ? profile : { product: { ...price(20), productId: 7 } });
+    }) as unknown as typeof fetch;
+    const shop = new Edostavka(new EdostavkaApi(() => token, fetchFn, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 }));
+    const prices = async (...ids: string[]) => {
+      const { products, note } = await shop.products(ids);
+      return [products.map((o) => ("value" in o ? o.value.price : o.error.message)), Boolean(note)];
+    };
+    await shop.search(["творог"], options);
+    now += 1_000;
+    await shop.search(["сметана"], options);
+    // The refusal is forgotten a second before the search that followed it.
+    now += 5 * 60_000 - 1_000;
+    works = true;
+    assert.deepEqual(await prices("1357000", "7"), [[10, 20], true]);
+    // Now the login works, and nothing found as a guest is left.
+    assert.deepEqual(await prices("7"), [[20], false]);
+    // Another login never sees these answers, nor does anybody after five minutes.
+    await shop.search(["сметана"], options);
+    token = "other";
+    assert.deepEqual(await prices("1357000"), [[20], false]);
+    token = "refused";
+    assert.deepEqual(await prices("1357000"), [[10], false]);
+    now += 5 * 60_000;
+    assert.deepEqual(await prices("1357000"), [[20], false]);
+  } finally {
+    clock.mock.restore();
+  }
+});
+
+test("delivery terms come without the cart", async () => {
+  const { shop } = shopWith({ basket: { expressDeliveryPrice: 11.99 }, "basket/slots": { standard: [{ minOrderAmount: 79 }], express: [{ minOrderAmount: 0 }] } });
+  assert.deepEqual(await shop.delivery(), { standard: { minOrder: [79] }, express: { price: 11.99, minOrder: [0] } });
+  assert.equal(await shopWith({ basket: {}, "basket/slots": {} }).shop.delivery(), null);
 });

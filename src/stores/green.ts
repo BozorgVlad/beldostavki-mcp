@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { clean, day, eachOrder, eachQuery, found, list, number, round2 } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, round2 } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
 import type { Cart, CartLine, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -98,6 +98,7 @@ function toProduct(p: RawProduct): Product {
   const weight = p.unit === "weight";
   /** One unit of quantity is one pack of about `weightStep` grams. */
   const pack = weight && p.weightStep ? p.weightStep / 1000 : undefined;
+  const lightest = weight ? parseRange(p.volume)?.min : undefined;
   const price = money(p.storeProduct?.priceWithSale ?? p.storeProduct?.price);
   const full = money(p.storeProduct?.price);
   // The site checks the same two marks.
@@ -111,7 +112,7 @@ function toProduct(p: RawProduct): Product {
     oldPrice: full && price && full > price ? full : undefined,
     byWeight: weight,
     packKg: pack,
-    packMinKg: weight ? parseRange(p.volume)?.min : undefined,
+    packMinKg: lightest && pack && lightest < pack ? lightest : undefined,
     packPrice: pack && price !== undefined ? round2(price * pack) : undefined,
     size: clean(p.volume, 100),
     unitPrice: weight ? undefined : unitPrice(price, parseSize(p.volume) ?? parseSize(p.title)),
@@ -187,17 +188,28 @@ export class Green implements Store {
       });
       // Only the order comes from the engine: it answers for unknown stores too, so prices and stock are asked from Green.
       const ids = list("green", r?.products, "products").map((p) => Number(p.id));
-      const found = await this.#products(ids, ctx.storeId, signal);
+      const found = await this.#list(ids, ctx.storeId, signal);
       return { total: r.totalHits, products: ids.flatMap((id) => found.find((p) => p.id === id) ?? []).map(toProduct) };
     });
     return { note: noteFor(ctx), sortApplied: SORTS[sort] ? undefined : "relevance", results };
   }
 
   /** Unknown ids and goods the store does not carry are missing from the answer. */
-  async #products(ids: number[], storeId: number, signal?: AbortSignal): Promise<RawProduct[]> {
+  async #list(ids: number[], storeId: number, signal?: AbortSignal): Promise<RawProduct[]> {
     if (!ids.length) return [];
     const r = await this.api.call<{ items?: RawProduct[] }>("GET", "products", { query: { ids, storeId, limit: ids.length }, guest: true, signal });
     return list("green", r?.items, "items");
+  }
+
+  async products(ids: string[], signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    const sold = new Map((await this.#list(ids.map(Number), ctx.storeId, signal)).map((p) => [String(p.id), p]));
+    const products = await each(ids, async (id) => {
+      const p = sold.get(id);
+      if (!p) throw new ShopError("Green does not sell this product at the chosen address.", 404);
+      return toProduct(p);
+    });
+    return { products, note: noteFor(ctx) };
   }
 
   async product(id: string, signal?: AbortSignal) {
@@ -263,6 +275,11 @@ export class Green implements Store {
       cartUrl: SITE,
       note: [hasAddress(ctx.user) ? undefined : NO_ADDRESS, goodsTotal === undefined ? "Some prices are unknown, so there is no total." : undefined].filter(Boolean).join(" ") || undefined,
     };
+  }
+
+  /** The site gives no terms outside the checkout. */
+  async delivery() {
+    return null;
   }
 
   async deliveryAddress(signal?: AbortSignal) {

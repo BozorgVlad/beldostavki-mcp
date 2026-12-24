@@ -1,7 +1,8 @@
 import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { LABEL, type Order, type Product, type QueryResult, type StoreName } from "./types.js";
+import { LABEL, type Order, type Outcome, type Product, type QueryResult, type StoreName } from "./types.js";
 
-export const round2 = (n: number) => Math.round(n * 100) / 100;
+/** 38.83 * 2.5 * 3 is 291.22499… in floating point, but 291.23 in the shop. */
+export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Text written by a site: no control characters, limited length, "-" means unknown. */
@@ -43,27 +44,32 @@ export function day(value: string | number | undefined): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : minskDay.format(date);
 }
 
-/** Asks one query after another. One failure keeps the other results; a lost connection stops the rest. */
+/** Asks for one item after another. One failure keeps the other results; a lost connection stops the rest. */
+export async function each<I, T>(items: I[], one: (item: I) => Promise<T>): Promise<Outcome<T>[]> {
+  const outcomes: Outcome<T>[] = [];
+  let stopped = false;
+  for (const item of items) {
+    try {
+      if (stopped) throw new NotAttempted();
+      outcomes.push({ value: await one(item) });
+    } catch (e) {
+      if (!(e instanceof ShopError)) throw e;
+      if (e instanceof Unreachable || e instanceof NotAttempted) stopped = true;
+      outcomes.push({ error: e });
+    }
+  }
+  return outcomes;
+}
+
+/** The same for searches, where nothing but failures is an error of the store. */
 export async function eachQuery(
   queries: string[],
   one: (query: string) => Promise<{ total?: number | undefined; correctedTo?: string | undefined; products: Product[] }>,
 ): Promise<QueryResult[]> {
-  const results: QueryResult[] = [];
-  let first: ShopError | undefined;
-  let stopped = false;
-  for (const query of queries) {
-    try {
-      if (stopped) throw new NotAttempted();
-      results.push({ query, ...(await one(query)) });
-    } catch (e) {
-      if (!(e instanceof ShopError)) throw e;
-      first ??= e;
-      if (e instanceof Unreachable || e instanceof NotAttempted) stopped = true;
-      results.push({ query, ...failure(e) });
-    }
-  }
-  if (first && results.every((r) => "status" in r)) throw first;
-  return results;
+  const outcomes = await each(queries, one);
+  const errors = outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
+  if (errors[0] && errors.length === queries.length) throw errors[0];
+  return outcomes.map((o, i) => ({ query: queries[i]!, ...("error" in o ? failure(o.error) : o.value) }));
 }
 
 /** Reads orders one by one. A broken one, or the end of the time, keeps the others. */

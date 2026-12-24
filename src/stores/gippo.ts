@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -185,8 +185,7 @@ export class Gippo implements Store {
 
   async product(id: string, signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: ctx.market.id }, guest: true, signal }));
-    if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
+    const p = await this.#card(id, ctx, signal);
     const property = (code: string, max = 300) => clean(p.properties?.[code]?.value, max);
     const nutrition = { kcal: property("energy"), proteins: property("proteins"), fats: property("fats"), carbohydrates: property("carbohydrates") };
     return {
@@ -201,6 +200,18 @@ export class Gippo implements Store {
       },
       note: noteFor(ctx),
     };
+  }
+
+  /** The site has no list by ids, so this is one request for each. */
+  async products(ids: string[], signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    return { products: await each(ids, async (id) => toProduct(await this.#card(id, ctx, signal), ctx.market.id)), note: noteFor(ctx) };
+  }
+
+  async #card(id: string, { market }: Context, signal?: AbortSignal): Promise<RawProduct> {
+    const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: market.id }, guest: true, signal }));
+    if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
+    return p;
   }
 
   /** Products only: the address, phone and receiver in the raw order are never returned. */
@@ -238,6 +249,13 @@ export class Gippo implements Store {
       cartUrl: CART_URL,
       note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
     };
+  }
+
+  async delivery(signal?: AbortSignal) {
+    const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
+    // The cost is for the current cart. Zero may only mean that this cart is large enough.
+    const price = data.delivery_cost || undefined;
+    return data.address && (price || freeFrom) ? { price, freeFrom } : null;
   }
 
   async deliveryAddress(signal?: AbortSignal) {

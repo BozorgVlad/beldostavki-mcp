@@ -202,3 +202,18 @@ test("a limit in kilograms does not pass for packs when the pack size is unknown
   const { product } = await shop.product("x");
   assert.deepEqual([product.maxQuantity, product.available], [undefined, true]);
 });
+
+test("prices of many products are read one by one, a missing one keeps the others", async () => {
+  const { shop, seen } = fakeSite();
+  const { products, note } = await shop.products(["a", "nope", "card"]);
+  assert.deepEqual(products.map((o) => ("error" in o ? o.error.http : o.value.price)), [2.5, 404, 5]);
+  assert.equal(note, undefined);
+  assert.equal(seen.filter((s) => s.request === "GET shop/basket").length, 1);
+});
+
+test("delivery terms do not show the free delivery of another cart as the price", async () => {
+  assert.deepEqual(await fakeSite().shop.delivery(), { price: 5, freeFrom: 60 });
+  assert.equal(await fakeSite({ address: false }).shop.delivery(), null);
+  const free = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60 }) : undefined) });
+  assert.deepEqual(await free.shop.delivery(), { price: undefined, freeFrom: 60 });
+});

@@ -36,7 +36,7 @@ export class EdostavkaApi {
   #blockedUntil = 0;
   /** Shared with the login window, which has its own Api. */
   static #nextRequestAt = 0;
-  #cache = new Map<string, { until: number; data: unknown }>();
+  #cache = new Map<string, { until: number; own: string | undefined; path: string; data: unknown }>();
   readonly #pause: NonNullable<ApiOptions["pause"]>;
   readonly #intervalMs: number;
 
@@ -54,6 +54,12 @@ export class EdostavkaApi {
     // A new map, so that a request already on its way stores its answer in the old one.
     this.#cache = new Map();
     this.#refused = undefined;
+  }
+
+  /** Answers of one path that are still in the cache for the current login, oldest first. */
+  cached<T>(path: string): T[] {
+    const own = this.#ownToken(true);
+    return [...this.#cache.values()].filter((a) => a.path === path && a.own === own && a.until > Date.now()).map((a) => a.data as T);
   }
 
   /** Searches are answered as for a visitor: nobody is signed in, or the saved login was just refused. */
@@ -79,7 +85,7 @@ export class EdostavkaApi {
     const cached = cache && answers.get(key);
     if (cached) return cached.data;
     const data = await this.#request(own, method, path, { body, guest, signal });
-    if (cache) answers.set(key, { until: Date.now() + CACHE_MS, data });
+    if (cache) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
     return data;
   }
 
