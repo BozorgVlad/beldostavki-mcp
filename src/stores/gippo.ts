@@ -188,11 +188,12 @@ export class Gippo implements Store {
     const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: ctx.market.id }, guest: true, signal }));
     if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
     const property = (code: string, max = 300) => clean(p.properties?.[code]?.value, max);
+    const nutrition = { kcal: property("energy"), proteins: property("proteins"), fats: property("fats"), carbohydrates: property("carbohydrates") };
     return {
       product: toProduct(p, ctx.market.id),
       details: {
         description: clean(p.description),
-        nutritionPer100g: { kcal: property("energy"), proteins: property("proteins"), fats: property("fats"), carbohydrates: property("carbohydrates") },
+        nutritionPer100g: Object.values(nutrition).some(Boolean) ? nutrition : undefined,
         storage: property("conditionsText", 600),
         shelfLife: property("expiryText"),
         manufacturer: property("nameManufacturer"),
