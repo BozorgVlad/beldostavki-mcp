@@ -103,6 +103,7 @@ export class SiteApi {
     try {
       data = JSON.parse(text);
     } catch {
+      if (res.status >= 500) throw new Unreachable(store);
       throw new SiteChanged(store, `HTTP ${res.status}`);
     }
     if (res.ok) return data;

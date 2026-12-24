@@ -33,6 +33,8 @@ test("each kind of bad answer has its own error", async () => {
   await assert.rejects(call("<html>check</html>", 401), Blocked);
   await assert.rejects(call("{}", 429), Blocked);
   await assert.rejects(call("<html>bad gateway</html>", 502), (e) => e instanceof Unreachable && !(e instanceof Blocked));
+  await assert.rejects(call("Bad Gateway", 502), Unreachable);
+  await assert.rejects(call("", 503), Unreachable);
   await assert.rejects(call("oops", 200), SiteChanged);
   await assert.rejects(call(JSON.stringify({ message: "Нет товара\u0007" }), 404), (e) => e instanceof ShopError && e.http === 404 && e.siteMessage === "Нет товара");
   await assert.rejects(new SiteApi(GIPPO, () => undefined, answer("{}")).call("GET", "self"), LoginRequired);
