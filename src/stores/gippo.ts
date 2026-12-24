@@ -1,0 +1,282 @@
+import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
+import { parseSize, unitPrice } from "../size.js";
+import { clean, day, eachQuery, list, round2, round3 } from "./shared.js";
+import { GIPPO, SiteApi } from "./site-api.js";
+import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
+import { cartLine } from "./view.js";
+
+const SITE = "https://gippo-market.by";
+const CART_URL = `${SITE}/basket`;
+
+// Only the fields we use; the site returns many more.
+interface Proposal {
+  price: number;
+  /** Price of one pack, for goods sold by weight. */
+  scale_step_price?: number | null;
+  max_qty?: number | null;
+  ignore_max_qty?: number;
+  /** The price holds only with the loyalty card; `promo_price_before` is the price without it. */
+  is_loyalty_promo?: boolean;
+  promo_price_before?: string | number | null;
+  price_per_unit?: { value: number; unit: string } | null;
+}
+interface RawMarket {
+  id: number;
+  title?: string;
+  address?: string | null;
+  nearest_available_timeslot?: string | null;
+  proposal?: Proposal | null;
+}
+interface RawProduct {
+  id: string;
+  title: string;
+  slug?: string;
+  breadcrumbs?: { slug: string }[] | null;
+  description?: string | null;
+  short_name_uom?: string;
+  /** Kilograms in one pack. The site counts in these steps. */
+  pass_scales_step?: string | number | null;
+  is_package?: boolean;
+  age_restrict?: { restrict?: boolean } | null;
+  rate?: number | null;
+  rate_count?: number | null;
+  properties?: Record<string, { value?: unknown }>;
+  markets?: RawMarket[];
+  /** Only inside a cart or an order. `qty` is in pieces or kilograms. */
+  basket?: { qty: number; total_price?: number };
+}
+interface RawAddress {
+  id?: string;
+  formatted?: string | null;
+  locality?: string | null;
+  street?: string | null;
+  house?: string | null;
+  flat?: string | null;
+  market_id?: number | string | null;
+}
+interface RawBasket {
+  market?: RawMarket | null;
+  address?: RawAddress | null;
+  products?: RawProduct[];
+  /** Goods the site took out because the store ran out of them. */
+  unavailable_products?: RawProduct[];
+  products_total?: number;
+  total_discount?: number;
+  delivery_cost?: number;
+  package_cost?: number;
+  gross_weight?: number;
+  total?: number;
+}
+interface BasketAnswer { data?: RawBasket; current_free_delivery_min_total?: number }
+interface RawOrder { id: string; number?: string; status?: string; created_at?: string; is_delivery?: boolean; basket?: RawBasket }
+
+const byWeight = (p: RawProduct) => p.short_name_uom === "КГ";
+/** Kilograms in one pack. Without it a product sold by weight cannot be counted. */
+const packKg = (p: RawProduct) => (byWeight(p) ? Number(p.pass_scales_step) || undefined : undefined);
+const nameOf = (p: RawProduct) => clean(p.title, 200) ?? `Product ${p.id}`;
+const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
+
+function toProduct(p: RawProduct, marketId: number): Product {
+  const offer = p.markets?.find((m) => m.id === marketId)?.proposal ?? undefined;
+  const weight = byWeight(p);
+  const pack = packKg(p);
+  const before = Number(offer?.promo_price_before) || undefined;
+  const higher = offer && before && before > offer.price ? before : undefined;
+  const withCard = offer?.is_loyalty_promo && higher ? offer.price : undefined;
+  const price = withCard === undefined ? offer?.price : higher;
+  // The site allows 100 when it has no limit of its own.
+  const max = offer ? Math.floor(round3((offer.ignore_max_qty ? 100 : (offer.max_qty ?? 100)) / (pack ?? 1))) : 0;
+  const siteUnit = offer?.price_per_unit && UNITS[offer.price_per_unit.unit?.toLowerCase()];
+  return {
+    id: p.id,
+    name: nameOf(p),
+    brand: clean(p.properties?.brandText?.value, 100),
+    price,
+    priceWithCard: withCard,
+    oldPrice: withCard === undefined ? higher : undefined,
+    byWeight: weight,
+    packKg: pack,
+    packPrice: pack && price !== undefined ? ((withCard === undefined && offer?.scale_step_price) || round2(price * pack)) : undefined,
+    grossKg: weight ? undefined : Number(p.properties?.grossWeight?.value) || undefined,
+    // The site's own unit price is for the card price, so it is used only when there is no card price.
+    unitPrice: weight ? undefined : siteUnit && withCard === undefined ? `${offer!.price_per_unit!.value}/${siteUnit}` : unitPrice(price, parseSize(p.title)),
+    maxQuantity: max,
+    rating: p.rate_count ? (p.rate ?? undefined) : undefined,
+    ratingCount: p.rate_count || undefined,
+    adultsOnly: p.age_restrict?.restrict ? true : undefined,
+    available: max > 0,
+    url: p.slug && p.breadcrumbs?.length ? `${SITE}/${[...p.breadcrumbs.map((b) => b.slug), p.slug].join("/")}` : `${SITE}/(modal:product/${p.id})`,
+  };
+}
+
+/** No entrance, intercom code, phone or receiver: no tool needs them. */
+const addressView = (a: RawAddress) => ({
+  id: a.id,
+  address: [a.formatted || [a.locality, a.street, a.house].filter(Boolean).join(", "), a.flat && `кв. ${a.flat}`].filter(Boolean).join(", "),
+});
+
+interface Basket { data: RawBasket; current_free_delivery_min_total?: number }
+/** `basket` is missing without a login. */
+interface Context { basket?: Basket | undefined; market: RawMarket; chosen: boolean }
+
+const NO_ADDRESS =
+  "No delivery address is chosen in the Gippo account. Ask the user to choose one on gippo-market.by; get_delivery_address lists the saved ones.";
+/** The site gives a new account a pickup store by itself, so this may not be the user's choice. */
+const PICKUP = "The account is set to pickup, so prices and stock are those of the pickup store. The site sets pickup by itself until an address is chosen.";
+
+function noteFor({ basket, chosen }: Context): string | undefined {
+  if (!basket) return "Not signed in: prices and stock are those of the default store.";
+  if (!chosen) return `Prices and stock are those of the default store. ${NO_ADDRESS}`;
+  return basket.data.address ? undefined : PICKUP;
+}
+
+export class Gippo implements Store {
+  readonly name = "gippo";
+  #defaultMarket: Promise<RawMarket> | undefined;
+
+  constructor(private readonly api = new SiteApi(GIPPO)) {}
+
+  isId(id: string) {
+    return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+  }
+
+  async signedIn(): Promise<boolean> {
+    try {
+      await this.api.call("GET", "self");
+      return true;
+    } catch (e) {
+      if (e instanceof LoginRequired) return false;
+      throw e;
+    }
+  }
+
+  async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
+    const ctx = await this.#context(signal);
+    const results = await eachQuery(queries, async (search) => {
+      const r = await this.api.call<{ data?: RawProduct[]; meta?: { total?: number } }>("GET", "guest/shop/products", {
+        query: { market_id: ctx.market.id, search, per_page: limit, page },
+        guest: true,
+        signal,
+      });
+      return { total: r?.meta?.total, products: list("gippo", r?.data, "data").map((p) => toProduct(p, ctx.market.id)) };
+    });
+    return { note: noteFor(ctx), sortApplied: sort === "relevance" ? undefined : "relevance", results };
+  }
+
+  async product(id: string, signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    let p: RawProduct;
+    try {
+      p = await this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: ctx.market.id }, guest: true, signal });
+    } catch (e) {
+      if (e instanceof ShopError && e.http === 404) throw new ShopError("Gippo has no such product. Take the id from search_products.", 404);
+      throw e;
+    }
+    if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
+    const property = (code: string, max = 300) => clean(p.properties?.[code]?.value, max);
+    return {
+      product: toProduct(p, ctx.market.id),
+      details: {
+        description: clean(p.description),
+        nutritionPer100g: { kcal: property("energy"), proteins: property("proteins"), fats: property("fats"), carbohydrates: property("carbohydrates") },
+        storage: property("conditionsText", 600),
+        shelfLife: property("expiryText"),
+        manufacturer: property("nameManufacturer"),
+        country: property("nameCountry"),
+      },
+      note: noteFor(ctx),
+    };
+  }
+
+  /** Products only: the address, phone and receiver in the raw order are never returned. */
+  async orders(last: number, signal?: AbortSignal): Promise<Order[]> {
+    const r = await this.api.call<{ data?: RawOrder[] }>("GET", "shop/v2/orders", { query: { page: 1 }, signal });
+    const orders: Order[] = [];
+    for (const { id, is_delivery } of list("gippo", r?.data, "data").slice(0, last)) {
+      // The list has no products.
+      const o = await this.api.call<RawOrder>("GET", `shop/orders/${id}`, { signal });
+      orders.push({
+        date: day(o.created_at),
+        kind: is_delivery ? "delivery" : "pickup",
+        status: clean(o.status, 50),
+        goodsTotal: o.basket?.products_total,
+        products: list("gippo", o.basket?.products, "basket.products")
+          .filter((p) => !p.is_package)
+          // The store weighs the goods, so the kilograms are not a whole number of packs.
+          .map((p) => ({ id: p.id, name: nameOf(p), quantity: byWeight(p) ? this.#packs(p, true) : p.basket?.qty })),
+      });
+    }
+    return orders;
+  }
+
+  #packs(p: RawProduct, rounded = false): number {
+    const packs = round3((p.basket?.qty ?? 0) / (packKg(p) ?? 1));
+    return rounded ? Math.max(1, Math.round(packs)) : packs;
+  }
+
+  async cart(signal?: AbortSignal): Promise<Cart> {
+    const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
+    const marketId = data.market?.id ?? 0;
+    const products = list("gippo", data.products, "data.products");
+    const line = (p: RawProduct) => cartLine(toProduct(p, marketId), this.#packs(p), p.basket?.total_price);
+    return {
+      items: products.filter((p) => !p.is_package).map(line),
+      unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
+      bags: products.some((p) => p.is_package)
+        ? products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.basket?.qty ?? 0, sum: p.basket?.total_price }))
+        : undefined,
+      // The site counts the bags in.
+      goodsTotal: data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0)),
+      siteTotal: data.total,
+      delivery: data.address ? { price: data.delivery_cost, freeFrom } : null,
+      cartUrl: CART_URL,
+      note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
+    };
+  }
+
+  async deliveryAddress(signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    if (!ctx.basket) throw new LoginRequired("gippo");
+    const saved = list("gippo", await this.api.call<RawAddress[]>("GET", "addresses", { signal }), "addresses");
+    const { address } = ctx.basket.data;
+    return {
+      type: !ctx.chosen ? "not chosen" : address ? "delivery" : "pickup",
+      active: address ? addressView(address) : null,
+      saved: saved.map(addressView),
+      store: clean(ctx.market.address ?? ctx.market.title, 200),
+      note: noteFor(ctx),
+    };
+  }
+
+  async #basket(signal?: AbortSignal): Promise<Basket> {
+    const r = await this.api.call<{ data?: RawBasket; current_free_delivery_min_total?: number }>("GET", "shop/basket", { signal });
+    if (!r?.data) throw new SiteChanged("gippo", "no data");
+    list("gippo", r.data.products, "data.products");
+    return { ...r, data: r.data };
+  }
+
+  /** The cart on the server knows the address and the store, so prices and stock follow it. */
+  async #context(signal?: AbortSignal): Promise<Context> {
+    let basket: Basket | undefined;
+    try {
+      basket = await this.#basket(signal);
+    } catch (e) {
+      if (!(e instanceof LoginRequired)) throw e;
+    }
+    const chosen = basket?.data.market ?? undefined;
+    return { basket, market: chosen ?? (await this.#guestMarket()), chosen: Boolean(chosen) };
+  }
+
+  /** The store the site shows to guests. */
+  #guestMarket(): Promise<RawMarket> {
+    this.#defaultMarket ??= (async () => {
+      const { market_id } = await this.api.call<{ market_id: number }>("GET", "guest/initial-data", { guest: true });
+      if (!market_id) throw new SiteChanged("gippo", "no market_id");
+      return this.api.call<RawMarket>("GET", `guest/markets/${market_id}`, { guest: true });
+    })().catch((e) => {
+      this.#defaultMarket = undefined;
+      throw e;
+    });
+    return this.#defaultMarket;
+  }
+}
