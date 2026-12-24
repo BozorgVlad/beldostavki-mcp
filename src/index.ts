@@ -15,6 +15,8 @@ import { cardView, searchView } from "./stores/view.js";
 
 /** Some clients give up after a minute: no request starts after this, and one request takes at most 10 seconds. */
 const READ_MS = 45_000;
+/** Before the 30 seconds of waiting for a login, so that both fit into a minute. */
+const SIGNED_IN_MS = 15_000;
 
 /** Aborted when this process is asked to stop, so a login window does not outlive it. */
 const stopping = new AbortController();
@@ -146,6 +148,7 @@ function createServer(enabled: StoreName[]) {
       title: "Past orders",
       description:
         "Products of the last orders, to learn what the user usually buys. quantity is in the units of get_cart. Cancelled orders are not purchases. " +
+        when("edostavka", "edostavka does not say which orders were cancelled. ") +
         "If something is not there, ask instead of guessing.",
       inputSchema: z.object({ stores, last: z.number().int().min(1).max(8).default(3).describe("Orders per store") }),
       annotations: read,
@@ -168,7 +171,7 @@ function createServer(enabled: StoreName[]) {
     ({ store: name }) =>
       askOne(async () => {
         const attempt = attempts[name];
-        const done = (!attempt.active && (await shops[name].signedIn())) || (await attempt.wait());
+        const done = (!attempt.active && (await shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)))) || (await attempt.wait());
         if (!done) return { store: name, status: "waiting", url: loginUrl[name], next: "The user is still signing in. Call login again." };
         if (name === "edostavka") edostavka.forgetSearches();
         return { store: name, status: "signed_in" };
@@ -198,7 +201,8 @@ try {
   console.error((e as Error).message);
   process.exit(1);
 }
-if (enabled.includes("edostavka")) removeOldProfiles();
 // The client ends the session by closing stdin.
 process.stdin.once("end", () => stopping.abort());
 serveStdio(() => createServer(enabled));
+// Without retries, so that a locked file does not delay the first answer; the next login tries again.
+if (enabled.includes("edostavka")) removeOldProfiles(0);

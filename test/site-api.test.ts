@@ -6,9 +6,9 @@ import { GIPPO, GREEN, SiteApi } from "../src/stores/site-api.js";
 const answer = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
 
 test("a login never reaches another host or a public request", async () => {
-  const seen: { host: string; headers: Record<string, string> }[] = [];
+  const seen: { host: string; headers: Record<string, string>; redirect: string | undefined }[] = [];
   const fetchFn = (async (url: URL, init: RequestInit) => {
-    seen.push({ host: new URL(url).host, headers: init.headers as Record<string, string> });
+    seen.push({ host: new URL(url).host, headers: init.headers as Record<string, string>, redirect: init.redirect });
     return new Response("{}");
   }) as unknown as typeof fetch;
   const green = new SiteApi(GREEN, () => "Authorization=secret", fetchFn);
@@ -20,6 +20,7 @@ test("a login never reaches another host or a public request", async () => {
   await assert.rejects(green.call("GET", "https://sort.diginetica.net/search"), /login for https:\/\/sort/);
   await green.call("GET", "users/me");
   await gippo.call("GET", "self");
+  assert.ok(seen.every((s) => s.redirect === "error"));
   assert.deepEqual(seen.slice(3).map((s) => [s.host, s.headers.Cookie, s.headers.Authorization]), [
     ["green-dostavka.by", "Authorization=secret", undefined],
     ["app.willesden.by", undefined, "Bearer secret"],
@@ -32,6 +33,8 @@ test("each kind of bad answer has its own error", async () => {
   await assert.rejects(call("<html>check</html>", 200), Blocked);
   await assert.rejects(call("<html>check</html>", 401), Blocked);
   await assert.rejects(call("{}", 429), Blocked);
+  // A guest has no login that could be refused.
+  await assert.rejects(new SiteApi(GIPPO, () => undefined, answer("{}", 403)).call("GET", "guest/x", { guest: true }), Blocked);
   await assert.rejects(call("<html>bad gateway</html>", 502), (e) => e instanceof Unreachable && !(e instanceof Blocked));
   await assert.rejects(call("Bad Gateway", 502), Unreachable);
   await assert.rejects(call("", 503), Unreachable);

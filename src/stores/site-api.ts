@@ -95,7 +95,8 @@ export class SiteApi {
     }
     // The body comes before the status: a page instead of data is a check for programs, not a lost login.
     if (text.trimStart().startsWith("<")) throw res.status >= 500 ? new Unreachable(store) : new Blocked(store);
-    if (res.status === 429) throw new Blocked(store);
+    // A guest has no login to refuse, so a 403 is about the program.
+    if (res.status === 429 || (res.status === 403 && guest)) throw new Blocked(store);
     if (res.status === 401 && !guest) throw new LoginRequired(store);
     // Some writes answer with an empty body.
     if (res.ok && !text) return undefined;

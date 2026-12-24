@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GREEN, SiteApi } from "../src/stores/site-api.js";
-import { LoginRequired, Unreachable } from "../src/errors.js";
+import { LoginRequired, SiteChanged, Unreachable } from "../src/errors.js";
 import { Green } from "../src/stores/green.js";
 import { searchView } from "../src/stores/view.js";
 
@@ -195,4 +195,30 @@ test("a pack range is said once", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET products/2" ? json(product(2, { unit: "weight", weightStep: 2000, volume: "фасовка:1,5-2кг" })) : undefined) });
   const view = searchView((await shop.product("2")).product);
   assert.deepEqual([view.pack, view.size], ["1.5-2 kg", undefined]);
+});
+
+test("goods the store ran out of are apart from the cart", async () => {
+  const { shop } = fakeSite({ intercept: (r, site) => { if (r === "GET carts/") site.cart = [{ productId: 1, quantity: 1 }, { productId: 4, quantity: 2 }, { productId: 404, quantity: 1 }]; return undefined; } });
+  const cart = await shop.cart();
+  assert.deepEqual(cart.items.map((i) => i.id), ["1"]);
+  assert.deepEqual(cart.unavailable!.map((i) => [i.id, i.quantity, i.available]), [["4", 2, false], ["404", 1, false]]);
+  assert.equal(cart.goodsTotal, 2.5);
+});
+
+test("a cart line without a quantity is an error, not a null", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET carts/" ? json({ id: 5, cartProducts: [{ productId: 1 }] }) : undefined) });
+  await assert.rejects(shop.cart(), SiteChanged);
+});
+
+test("one broken order keeps the others, bags are left out", async () => {
+  const bag = product(99, { title: "Пакет-майка", categoriesIds: [905] });
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET orders" ? json({ items: [{ id: 1, submitDateTime: "2026-11-08T22:30:00Z" }, { id: 2, shortProducts: [product(1), bag] }] }) : undefined) });
+  const orders = await shop.orders(2);
+  assert.deepEqual([orders[0]!.date, orders[0]!.status], ["2026-11-09", "could not be read"]);
+  assert.deepEqual(orders[1]!.products.map((p) => p.id), ["1"]);
+});
+
+test("control characters never leave an address", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([{ id: 7, locality: "Минск\u001b[31m" }]) : undefined) });
+  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
 });

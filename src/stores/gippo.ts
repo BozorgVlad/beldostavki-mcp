@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, eachQuery, list, round2, round3 } from "./shared.js";
+import { clean, day, eachOrder, eachQuery, list, number, round2, round3 } from "./shared.js";
 import { GIPPO, SiteApi } from "./site-api.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -24,7 +24,6 @@ interface RawMarket {
   id: number;
   title?: string;
   address?: string | null;
-  nearest_available_timeslot?: string | null;
   proposal?: Proposal | null;
 }
 interface RawProduct {
@@ -61,10 +60,8 @@ interface RawBasket {
   /** Goods the site took out because the store ran out of them. */
   unavailable_products?: RawProduct[];
   products_total?: number;
-  total_discount?: number;
   delivery_cost?: number;
   package_cost?: number;
-  gross_weight?: number;
   total?: number;
 }
 interface RawOrder { id: string; number?: string; status?: string; created_at?: string; is_delivery?: boolean; basket?: RawBasket }
@@ -72,10 +69,16 @@ interface RawOrder { id: string; number?: string; status?: string; created_at?: 
 const byWeight = (p: RawProduct) => p.short_name_uom === "КГ";
 /** Kilograms in one pack. Without it a product sold by weight cannot be counted. */
 const packKg = (p: RawProduct) => (byWeight(p) ? Number(p.pass_scales_step) || undefined : undefined);
+/** Pieces or packs. Unknown without a quantity or, for goods sold by weight, without a pack size. */
+function packs(p: RawProduct): number | undefined {
+  const size = byWeight(p) ? packKg(p) : 1;
+  return p.basket?.qty == null || !size ? undefined : round3(p.basket.qty / size);
+}
 const nameOf = (p: RawProduct) => clean(p.title, 200) ?? `Product ${p.id}`;
 const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
 
 function toProduct(p: RawProduct, marketId: number): Product {
+  if (typeof p.id !== "string") throw new SiteChanged("gippo", "no product id");
   const offer = p.markets?.find((m) => m.id === marketId)?.proposal ?? undefined;
   const weight = byWeight(p);
   const pack = packKg(p);
@@ -111,7 +114,7 @@ function toProduct(p: RawProduct, marketId: number): Product {
 /** No entrance, intercom code, phone or receiver: no tool needs them. */
 const addressView = (a: RawAddress) => ({
   id: a.id,
-  address: [a.formatted || [a.locality, a.street, a.house].filter(Boolean).join(", "), a.flat && `кв. ${a.flat}`].filter(Boolean).join(", "),
+  address: clean([a.formatted || [a.locality, a.street, a.house].filter(Boolean).join(", "), a.flat && `кв. ${a.flat}`].filter(Boolean).join(", "), 300),
 });
 
 interface Basket { data: RawBasket; current_free_delivery_min_total?: number }
@@ -139,9 +142,9 @@ export class Gippo implements Store {
     return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
   }
 
-  async signedIn(): Promise<boolean> {
+  async signedIn(signal?: AbortSignal): Promise<boolean> {
     try {
-      await this.api.call("GET", "self");
+      await this.api.call("GET", "self", { signal });
       return true;
     } catch (e) {
       if (e instanceof LoginRequired) return false;
@@ -190,11 +193,10 @@ export class Gippo implements Store {
   /** Products only: the address, phone and receiver in the raw order are never returned. */
   async orders(last: number, signal?: AbortSignal): Promise<Order[]> {
     const r = await this.api.call<{ data?: RawOrder[] }>("GET", "shop/v2/orders", { query: { page: 1 }, signal });
-    const orders: Order[] = [];
-    for (const { id, is_delivery } of list("gippo", r?.data, "data").slice(0, last)) {
+    return eachOrder(list("gippo", r?.data, "data").slice(0, last), (o) => day(o.created_at), async ({ id, is_delivery }) => {
       // The list has no products.
       const o = await this.api.call<RawOrder>("GET", `shop/orders/${id}`, { signal });
-      orders.push({
+      return {
         date: day(o.created_at),
         kind: is_delivery ? "delivery" : "pickup",
         status: clean(o.status, 50),
@@ -202,27 +204,25 @@ export class Gippo implements Store {
         products: list("gippo", o.basket?.products, "basket.products")
           .filter((p) => !p.is_package)
           // The store weighs the goods, so the kilograms are not a whole number of packs.
-          .map((p) => ({ id: p.id, name: nameOf(p), quantity: byWeight(p) ? this.#packs(p, true) : p.basket?.qty })),
-      });
-    }
-    return orders;
-  }
-
-  #packs(p: RawProduct, rounded = false): number {
-    const packs = round3((p.basket?.qty ?? 0) / (packKg(p) ?? 1));
-    return rounded ? Math.max(1, Math.round(packs)) : packs;
+          .map((p) => {
+            const quantity = packs(p);
+            return { id: p.id, name: nameOf(p), quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity };
+          }),
+      };
+    });
   }
 
   async cart(signal?: AbortSignal): Promise<Cart> {
     const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
     const marketId = data.market?.id ?? 0;
     const products = list("gippo", data.products, "data.products");
-    const line = (p: RawProduct) => cartLine(toProduct(p, marketId), this.#packs(p), p.basket?.total_price);
+    const line = (p: RawProduct) => cartLine(toProduct(p, marketId), packs(p), p.basket?.total_price);
+    for (const p of products) number("gippo", p.basket?.qty, "basket.qty");
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
       bags: products.some((p) => p.is_package)
-        ? products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.basket?.qty ?? 0, sum: p.basket?.total_price }))
+        ? products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.basket!.qty, sum: p.basket?.total_price }))
         : undefined,
       // The site counts the bags in.
       goodsTotal: data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0)),

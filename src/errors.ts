@@ -2,7 +2,7 @@ import type { StoreName } from "./stores/types.js";
 
 export const LABEL: Record<StoreName, string> = { edostavka: "Edostavka", gippo: "Gippo", green: "Green" };
 
-export type Status = "failed" | "login_required" | "address_required" | "not_attempted";
+export type Status = "failed" | "login_required" | "not_attempted";
 
 /** An error whose message is safe and useful to show to the model and the user. */
 export class ShopError extends Error {

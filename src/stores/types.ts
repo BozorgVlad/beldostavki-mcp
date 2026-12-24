@@ -40,7 +40,8 @@ export interface Product {
 export interface CartLine {
   id: string;
   name: string;
-  quantity: number;
+  /** In pieces or packs. Unknown when the pack size or, for goods set aside, the quantity is not given. */
+  quantity?: number | undefined;
   sum?: number | undefined;
   /** The store weighs the goods, so the sum may change. */
   approx?: true | undefined;
@@ -50,7 +51,7 @@ export interface CartLine {
 }
 export interface Cart {
   items: CartLine[];
-  /** Goods the site took out of the total because the store ran out of them. */
+  /** Goods the store ran out of. They are not in the total. */
   unavailable?: CartLine[] | undefined;
   bags?: { name: string; quantity: number; sum?: number | undefined }[] | undefined;
   /** Without bags and delivery. */
@@ -85,7 +86,7 @@ export interface SearchResult {
 export interface Store {
   readonly name: StoreName;
   isId(id: string): boolean;
-  signedIn(): Promise<boolean>;
+  signedIn(signal?: AbortSignal): Promise<boolean>;
   search(queries: string[], options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   /** `details` holds what only the product card has: ingredients, nutrition, reviews. */
   product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string | undefined }>;

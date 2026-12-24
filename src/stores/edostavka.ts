@@ -1,7 +1,7 @@
-import { LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { parseRange, parseSize } from "../size.js";
+import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
+import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { clean, day, eachQuery, list, round2, round3 } from "./shared.js";
+import { clean, day, eachOrder, eachQuery, list, number, round2, round3 } from "./shared.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -34,9 +34,9 @@ const SORTS: Record<Sort, number> = { expensive: 1, cheap: 2, rating: 3, popular
 
 /** `soldByWeight` is false even for potatoes, so the measure decides. */
 const byWeight = (p: RawProduct) => p.quantityInfo?.measure === "кг";
-/** Site units (pieces or kilograms) to ours (pieces or packs). 18.2 / 2.6 is not exact in floating point. */
+/** Site units (pieces or kilograms) to ours (pieces or packs). Unknown without a pack size. 18.2 / 2.6 is not exact in floating point. */
 const toQuantity = (p: RawProduct, amount: number | undefined) =>
-  amount === undefined ? undefined : byWeight(p) ? round3(amount / (p.quantityInfo?.division || 1)) : amount;
+  amount === undefined || !byWeight(p) ? amount : p.quantityInfo?.division ? round3(amount / p.quantityInfo.division) : undefined;
 
 /** Cards and carts say "Цена за 1 кг. 9,20 р."; search gives a bare "9.2", whose unit follows from the size. */
 function unitPriceOf(raw: string | number | undefined, name: string): string | undefined {
@@ -48,13 +48,15 @@ function unitPriceOf(raw: string | number | undefined, name: string): string | u
 }
 
 function toProduct(p: RawProduct): Product {
+  const id = String(number("edostavka", p.productId, "productId"));
   const { price, quantityInfo: q } = p;
   const weight = byWeight(p);
   const pack = weight ? q?.division || undefined : undefined;
   const range = weight ? parseRange(p.packagingInfo) : undefined;
-  const name = clean(p.productName, 200) ?? `Product ${p.productId}`;
+  const name = clean(p.productName, 200) ?? `Product ${id}`;
+  const [min, max] = [toQuantity(p, q?.startOrderFrom), toQuantity(p, p.restInformation?.deliveryCountMax)];
   return {
-    id: String(p.productId),
+    id,
     name,
     brand: clean(p.legalInfo?.trademarkName, 100),
     price: price?.discountedPrice,
@@ -63,14 +65,14 @@ function toProduct(p: RawProduct): Product {
     packKg: pack,
     packMinKg: range && pack && range.min < pack ? range.min : undefined,
     packPrice: pack && price?.discountedPrice !== undefined ? round2(price.discountedPrice * pack) : undefined,
-    unitPrice: weight ? undefined : unitPriceOf(price?.measurePrice, name),
-    minQuantity: toQuantity(p, q?.startOrderFrom),
+    unitPrice: weight ? undefined : (unitPriceOf(price?.measurePrice, name) ?? unitPrice(price?.discountedPrice, parseSize(name))),
+    minQuantity: min && Math.ceil(min),
     step: weight ? 1 : q?.division,
-    maxQuantity: p.restInformation?.deliveryCountMax === undefined ? undefined : Math.floor(toQuantity(p, p.restInformation.deliveryCountMax)!),
+    maxQuantity: max && Math.floor(max),
     rating: p.productRating?.productRating,
     ratingCount: p.productRating?.productRatingCount || undefined,
     available: p.restInformation?.isAvailable ?? false,
-    url: `${EDOSTAVKA_SITE}/product/${p.productId}`,
+    url: `${EDOSTAVKA_SITE}/product/${id}`,
   };
 }
 
@@ -82,6 +84,8 @@ function reviewsView({ ratings = {}, reviews = [] }: RawReviews = {}) {
     latestReviews: reviews.filter((r) => r.review?.trim()).map((r) => ({ rating: r.rating, date: day(r.reviewDate), text: clean(r.review, 300) })),
   };
 }
+
+const GUEST = "Not signed in: prices and stock are those of the default location.";
 
 export class Edostavka implements Store {
   readonly name = "edostavka";
@@ -97,9 +101,9 @@ export class Edostavka implements Store {
     this.api.clearCache();
   }
 
-  async accountState(signal?: AbortSignal): Promise<AccountState> {
+  async accountState(signal?: AbortSignal, cache = false): Promise<AccountState> {
     try {
-      const profile = await this.api.call<{ currentRecipient?: unknown; dateRegistration?: unknown }>("GET", "user/short-profile", { signal });
+      const profile = await this.api.call<{ currentRecipient?: unknown; dateRegistration?: unknown }>("GET", "user/short-profile", { signal, cache });
       // Guests get a profile too, but without a registration date.
       if (!profile.dateRegistration) return "signed_out";
       return profile.currentRecipient ? "ready" : "no_address";
@@ -110,8 +114,8 @@ export class Edostavka implements Store {
   }
 
   /** The login window also asks for an address, so both are needed here. */
-  async signedIn(): Promise<boolean> {
-    return (await this.accountState()) === "ready";
+  async signedIn(signal?: AbortSignal): Promise<boolean> {
+    return (await this.accountState(signal)) === "ready";
   }
 
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
@@ -121,11 +125,21 @@ export class Edostavka implements Store {
       const { listing, correction } = await this.api.call<RawSearch>("POST", "search/full", { body, guest: true, cache: true, signal });
       return { total: listing?.productsAmount, correctedTo: clean(correction, 100), products: list("edostavka", listing?.products, "listing.products").map(toProduct) };
     });
-    return { note: this.#note(), results };
+    return { note: await this.#note(signal), results };
   }
 
-  #note() {
-    return this.api.asGuest ? "Not signed in: prices and stock are those of the default location." : undefined;
+  /** Whose prices these are, when not those of the user's address. Asks the site once in a few minutes. */
+  async #note(signal?: AbortSignal): Promise<string | undefined> {
+    if (this.api.asGuest) return GUEST;
+    try {
+      const state = await this.accountState(signal, true);
+      if (state === "ready") return undefined;
+      return state === "signed_out" ? GUEST : "The Edostavka account has no delivery address, so prices and stock are those of the default location. The user can set one in the window that login opens.";
+    } catch (e) {
+      // The answer itself is already known.
+      if (e instanceof ShopError) return "The delivery address could not be checked, so prices and stock may be those of the default location.";
+      throw e;
+    }
   }
 
   async product(id: string, signal?: AbortSignal) {
@@ -145,12 +159,12 @@ export class Edostavka implements Store {
         ingredients: clean(p.description?.composition),
         description: clean(p.description?.productDescription),
         storage: clean(p.description?.storagePeriod, 600),
-        properties: Object.fromEntries(properties.map((x) => [x.propertyName, clean((x.propertyValue ?? []).join(", "), 300)])),
+        properties: Object.fromEntries(properties.map((x) => [clean(x.propertyName, 100) ?? "", clean((x.propertyValue ?? []).join(", "), 300)])),
         manufacturer: clean(p.legalInfo?.manufacturerName, 300),
         country: clean(p.legalInfo?.countryOfManufacture, 100),
         ...reviewsView(review),
       },
-      note: this.#note(),
+      note: await this.#note(signal),
     };
   }
 
@@ -158,19 +172,18 @@ export class Edostavka implements Store {
     const b = await this.api.call<RawBasket>("GET", "basket", { signal });
     const available = list("edostavka", b?.availableItems, "availableItems");
     const unavailable = list("edostavka", b.unavailableItems, "unavailableItems");
-    const line = (raw: RawProduct) => {
+    const line = (raw: RawProduct, amount: number | undefined) => {
       const p = toProduct(raw);
-      const amount = raw.quantityInfo?.quantityInBasket ?? 0;
-      return cartLine(p, toQuantity(raw, amount) ?? 0, p.price === undefined ? undefined : round2(p.price * amount));
+      return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount === undefined ? undefined : round2(p.price * amount));
     };
     const { delivery, note } = await this.#delivery(b.expressDeliveryPrice, signal);
     return {
-      items: available.map(line),
-      unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p), available: false })) : undefined,
+      items: available.map((p) => line(p, number("edostavka", p.quantityInfo?.quantityInBasket, "quantityInBasket"))),
+      unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false })) : undefined,
       goodsTotal: b.basketPrice?.paymentAmount,
       delivery,
       cartUrl: `${EDOSTAVKA_SITE}/cart`,
-      note,
+      note: [await this.#note(signal), note].filter(Boolean).join(" ") || undefined,
     };
   }
 
@@ -200,25 +213,21 @@ export class Edostavka implements Store {
     const r = await this.api.call<{ orders?: RawOrder[] }>("GET", "orders", { signal });
     // One page holds 8 orders. Their order is not documented, so sort them here.
     const newest = [...list("edostavka", r?.orders, "orders")].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || b.id - a.id);
-    const orders: Order[] = [];
-    for (const { id, createdAt } of newest.slice(0, last)) {
-      try {
-        const o = await this.api.call<RawOrder>("GET", `orders/${id}`, { signal });
-        orders.push({
-          date: day(o.createdAt),
-          goodsTotal: o.totalPrice,
-          products: list("edostavka", o.products, "products").map((p) => ({
+    return eachOrder(newest.slice(0, last), (o) => day(o.createdAt), async ({ id }) => {
+      const o = await this.api.call<RawOrder>("GET", `orders/${id}`, { signal });
+      return {
+        date: day(o.createdAt),
+        goodsTotal: o.totalPrice,
+        products: list("edostavka", o.products, "products").map((p) => {
+          const quantity = toQuantity(p, p.quantityInfo?.quantityInOrder);
+          return {
             id: String(p.productId),
             name: clean(p.productName, 200) ?? `Product ${p.productId}`,
-            quantity: byWeight(p) ? Math.max(1, Math.round(toQuantity(p, p.quantityInfo?.quantityInOrder) ?? 1)) : p.quantityInfo?.quantityInOrder,
-          })),
-        });
-      } catch (e) {
-        if (!(e instanceof ShopError) || e instanceof LoginRequired || e instanceof Unreachable || e instanceof NotAttempted) throw e;
-        // One broken order keeps the others.
-        orders.push({ date: day(createdAt), status: "could not be read", products: [] });
-      }
-    }
-    return orders;
+            // The store weighs the goods, so the kilograms are not a whole number of packs.
+            quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity,
+          };
+        }),
+      };
+    });
   }
 }

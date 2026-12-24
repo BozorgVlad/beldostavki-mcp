@@ -37,7 +37,7 @@ export function searchView(p: Product) {
 
 export const cardView = (p: Product) => ({ ...searchView(p), available: p.available, maxQuantity: p.maxQuantity, url: p.url });
 
-export function cartLine(p: Product, quantity: number, sum: number | undefined): CartLine {
+export function cartLine(p: Product, quantity: number | undefined, sum: number | undefined): CartLine {
   const pack = p.packKg ? `pack ${packOf(p)}` : undefined;
   return {
     id: p.id,

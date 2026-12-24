@@ -11,9 +11,9 @@ import { sessions } from "../session.js";
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const PROFILE_PREFIX = "login-";
 
-function removeProfile(path: string) {
+function removeProfile(path: string, maxRetries = 10) {
   try {
-    rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    rmSync(path, { recursive: true, force: true, maxRetries, retryDelay: 300 });
   } catch {
     // Windows may still hold a file; the next login tries again.
     console.error(`Could not remove the temporary profile ${path}`);
@@ -21,14 +21,14 @@ function removeProfile(path: string) {
 }
 
 /** Profiles left by a killed process. Younger ones may belong to a login that is still running. */
-export function removeOldProfiles() {
+export function removeOldProfiles(maxRetries?: number) {
   if (!existsSync(sessions.edostavka.dir)) return;
   for (const name of readdirSync(sessions.edostavka.dir)) {
     const path = join(sessions.edostavka.dir, name);
     if (!name.startsWith(PROFILE_PREFIX)) continue;
     // Another server started at the same time may have removed it already.
     const born = statSync(path, { throwIfNoEntry: false })?.birthtimeMs;
-    if (born !== undefined && Date.now() - born > 2 * LOGIN_TIMEOUT_MS) removeProfile(path);
+    if (born !== undefined && Date.now() - born > 2 * LOGIN_TIMEOUT_MS) removeProfile(path, maxRetries);
   }
 }
 

@@ -176,3 +176,29 @@ test("a card gives the limit in packs, and a missing product is said plainly", a
   assert.equal((await shop.product("banana")).product.maxQuantity, 90);
   await assert.rejects(shop.product("nothing"), /no such product/);
 });
+
+test("one broken order keeps the others, and time running out keeps what was read", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET shop/orders/o2" ? json({ id: "o2" }) : undefined) });
+  const orders = await shop.orders(2);
+  assert.equal(orders[0]!.products.length, 2);
+  assert.match(orders[1]!.status!, /could not be read/);
+
+  const time = new AbortController();
+  const late = fakeSite({ intercept: (r) => (r === "GET shop/orders/o1" && time.abort(), undefined) });
+  assert.match((await late.shop.orders(2, time.signal))[1]!.status!, /not read/);
+});
+
+test("a missing quantity is an error for goods in the cart and unknown for goods set aside", async () => {
+  const answer = (products: object[], unavailable_products: object[]) =>
+    fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { market: { id: 22 }, products, unavailable_products } }) : undefined) }).shop.cart();
+  await assert.rejects(answer([{ id: "a", title: "A" }], []), SiteChanged);
+  await assert.rejects(answer([{ title: "A", basket: { qty: 1 } }], []), SiteChanged);
+  assert.equal((await answer([], [{ id: "a", title: "A" }])).unavailable![0]!.quantity, undefined);
+  // Kilograms must not pass for packs.
+  assert.equal((await answer([{ id: "a", title: "A", short_name_uom: "КГ", basket: { qty: 2.4 } }], [])).items[0]!.quantity, undefined);
+});
+
+test("control characters never leave an address", async () => {
+  const { shop } = fakeSite({ intercept: (r) => (r === "GET addresses" ? json([{ id: "x", formatted: "Минск\u001b[31m", market_id: 1 }]) : undefined) });
+  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
+});

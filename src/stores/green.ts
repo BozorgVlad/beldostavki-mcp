@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { clean, day, eachQuery, list, round2 } from "./shared.js";
+import { clean, day, eachOrder, eachQuery, list, number, round2 } from "./shared.js";
 import { GREEN, SiteApi } from "./site-api.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -50,11 +50,10 @@ interface RawUser {
   deliveryAddressId?: number | null;
   deliveryAddress?: RawAddress | null;
   pickUpStoreId?: number | null;
-  bonusCards?: unknown[];
 }
 interface CartLine { productId: number; quantity: number }
-interface RawCart { id: number; status?: string; cartProducts?: CartLine[] }
-interface RawStore { id: number; name?: string; additionalAddressInfo?: string; workingTime?: string }
+interface RawCart { id: number; cartProducts?: CartLine[] }
+interface RawStore { id: number; name?: string; additionalAddressInfo?: string }
 interface RawOrder {
   id: number;
   isOffline?: boolean;
@@ -87,7 +86,7 @@ function toProduct(p: RawProduct): Product {
   // The site checks the same two marks.
   const withCard = p.storeProduct?.bonusCardDiscountSale && p.filters?.some((f) => f.key === "discount") ? money(p.storeProduct.bonusCardDiscountPrice) : undefined;
   return {
-    id: String(p.id),
+    id: String(number("green", p.id, "product id")),
     name: nameOf(p),
     brand: clean(p.brand?.title, 100),
     price,
@@ -113,7 +112,7 @@ function lineTotal(p: Product, quantity: number): number | undefined {
 }
 
 /** No entrance or intercom code: no tool needs them. */
-const addressView = (a: RawAddress) => ({ id: String(a.id), address: [a.locality, a.street, a.build, a.apartment && `кв. ${a.apartment}`].filter(Boolean).join(", ") });
+const addressView = (a: RawAddress) => ({ id: String(a.id), address: clean([a.locality, a.street, a.build, a.apartment && `кв. ${a.apartment}`].filter(Boolean).join(", "), 300) });
 const isPickup = (user: RawUser | undefined) => user?.deliveryTypeId === "take_away";
 const hasAddress = (user: RawUser | undefined) => Boolean(isPickup(user) ? user?.pickUpStoreId : user?.deliveryAddress);
 
@@ -133,9 +132,9 @@ export class Green implements Store {
     return /^[1-9]\d{0,14}$/.test(id);
   }
 
-  async signedIn(): Promise<boolean> {
+  async signedIn(signal?: AbortSignal): Promise<boolean> {
     try {
-      await this.api.call("GET", "users/me");
+      await this.api.call("GET", "users/me", { signal });
       return true;
     } catch (e) {
       if (e instanceof LoginRequired) return false;
@@ -196,7 +195,7 @@ export class Green implements Store {
   /** Products only: the address, phone and receiver in the raw order are never returned. */
   async orders(last: number, signal?: AbortSignal): Promise<Order[]> {
     const r = await this.api.call<{ items?: RawOrder[] }>("GET", "orders", { query: { limit: last, skip: 0 }, signal });
-    return list("green", r?.items, "items").map((o) => ({
+    return eachOrder(list("green", r?.items, "items"), (o) => day(o.submitDateTime), (o) => ({
       date: day(o.submitDateTime),
       kind: o.isOffline ? "in-store purchase" : o.deliveryTypeId === "take_away" ? "pickup" : "delivery",
       status: clean(o.status, 50),
@@ -216,19 +215,21 @@ export class Green implements Store {
     const products = lines.length
       ? list("green", await this.api.call<RawProduct[]>("GET", `carts/${raw.id}/products`, { query: { storeId: ctx.storeId }, signal }), "products")
       : [];
-    const all = lines.map((l) => ({ ...l, p: products.find((x) => x.id === l.productId) }));
+    const all = lines.map((l) => ({ productId: number("green", l.productId, "productId"), quantity: number("green", l.quantity, "quantity"), p: products.find((x) => x.id === l.productId) }));
     const bags = all.flatMap(({ p, quantity }) => (p && isBag(p) ? [{ name: nameOf(p), quantity, sum: lineTotal(toProduct(p), quantity) }] : []));
-    const items = all
+    const goods = all
       .filter(({ p }) => !p || !isBag(p))
       .map(({ p, productId, quantity }) =>
         p ? cartLine(toProduct(p), quantity, lineTotal(toProduct(p), quantity)) : { id: String(productId), name: "not sold in this store", quantity, available: false as const },
       );
-    const priced = items.filter((i) => i.available !== false);
-    const unknown = priced.some((i) => i.sum === undefined);
+    const items = goods.filter((i) => i.available !== false);
+    const unavailable = goods.filter((i) => i.available === false);
+    const unknown = items.some((i) => i.sum === undefined);
     return {
       items,
+      unavailable: unavailable.length ? unavailable : undefined,
       bags: bags.length ? bags : undefined,
-      goodsTotal: unknown ? undefined : round2(priced.reduce((s, i) => s + i.sum!, 0)),
+      goodsTotal: unknown ? undefined : round2(items.reduce((s, i) => s + i.sum!, 0)),
       delivery: null,
       // The site has no cart page: the cart opens from the header of any page.
       cartUrl: SITE,

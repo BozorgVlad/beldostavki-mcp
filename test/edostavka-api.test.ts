@@ -99,6 +99,8 @@ function fakeSite({ address = true, token = "user", pause = { until: 0 }, interv
   return { shop: new Edostavka(api), api, cart, soldOut, seen, pause, session, homeVisits: () => guests };
 }
 
+/** Without the check of the address, which is asked once and then cached. */
+const searches = <T extends { path: string }>(seen: T[]) => seen.filter((r) => r.path === "search/full");
 
 const first5 = { limit: 5, page: 1, sort: "relevance" } as const;
 
@@ -118,7 +120,7 @@ test("search passes the page and always the sort, which the site would remember"
   const [result] = await resultsOf(shop.search(["сметана"], { limit: 2, page: 2, sort: "cheap" }));
   assert.deepEqual(result!.products!.map((p: any) => p.name), ["Икра"]);
   await shop.search(["сметана"], first5);
-  assert.deepEqual(seen.map((r) => [r.body.pageNumber, r.body.sortId]), [[2, 2], [1, 5]]);
+  assert.deepEqual(searches(seen).map((r) => [r.body.pageNumber, r.body.sortId]), [[2, 2], [1, 5]]);
 });
 
 test("search falls back to a guest when the saved login has expired", async () => {
@@ -289,16 +291,16 @@ test("a new guest session refused in JSON is a block too, not a loop", async () 
 });
 
 test("a search from before a login is not reused after it", async () => {
-  const site = fakeSite({ token: null, intercept: ({ body }) => void (body.query === "later" && site.api.clearCache()) });
+  const site = fakeSite({ token: null, intercept: ({ body }) => void (body?.query === "later" && site.api.clearCache()) });
   const { shop, session, seen } = site;
   await shop.search(["ok"], first5);
   session.token = "user";
   await shop.search(["ok"], first5);
-  assert.equal(seen.at(-1)!.cookie, "apiToken=user");
+  assert.equal(searches(seen).at(-1)!.cookie, "apiToken=user");
 
   await shop.search(["later"], first5);
   await shop.search(["later"], first5);
-  assert.equal(seen.length, 4);
+  assert.equal(searches(seen).length, 4);
 });
 
 test("a guest refused twice is blocked after at most two searches", async () => {
@@ -352,21 +354,21 @@ test("requests keep a distance from each other, also between the shop and the lo
   const [shop, login] = [fakeSite({ intervalMs: 40, intercept }).shop, fakeSite({ intervalMs: 40, intercept }).shop];
   await Promise.all([shop.search(["a", "b"], first5), login.accountState()]);
   times.sort((a, b) => a - b);
-  assert.equal(times.length, 3);
+  assert.equal(times.length, 4);
   // Timers may fire a moment early.
-  assert.ok(times[1]! - times[0]! >= 30 && times[2]! - times[1]! >= 30, times.join());
+  assert.ok(times.slice(1).every((t, i) => t - times[i]! >= 30), times.join());
 });
 
 test("the same search is not sent twice, until the cache is cleared", async () => {
   const { shop, api, seen } = fakeSite();
   const again = [await shop.search(["ok"], first5), await shop.search(["ok"], first5)];
   assert.deepEqual(again[0], again[1]);
-  assert.equal(seen.length, 1);
+  assert.equal(searches(seen).length, 1);
   await shop.search(["ok"], { ...first5, page: 2 });
-  assert.equal(seen.length, 2);
+  assert.equal(searches(seen).length, 2);
   api.clearCache();
   await shop.search(["ok"], first5);
-  assert.equal(seen.length, 3);
+  assert.equal(searches(seen).length, 3);
 });
 
 test("a cached search is asked again after five minutes", async () => {
@@ -376,10 +378,10 @@ test("a cached search is asked again after five minutes", async () => {
     await shop.search(["ok"], first5);
     mock.timers.tick(5 * 60_000 - 1);
     await shop.search(["ok"], first5);
-    assert.equal(seen.length, 1);
+    assert.equal(searches(seen).length, 1);
     mock.timers.tick(1);
     await shop.search(["ok"], first5);
-    assert.equal(seen.length, 2);
+    assert.equal(searches(seen).length, 2);
   } finally {
     mock.timers.reset();
   }
@@ -393,5 +395,27 @@ test("a failed search and the cart are never cached", async () => {
   await shop.search(["ok"], first5);
   await shop.cart();
   await shop.cart();
-  assert.equal(seen.length, 6);
+  // Two searches, two carts with their slots, and the address once.
+  assert.equal(seen.length, 7);
+});
+
+test("a redirect of a request with a login is refused and is not a block", async () => {
+  const seen: { path: string | null; redirect: string | undefined }[] = [];
+  const pause = { until: 0 };
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    seen.push({ path: new URL(url).searchParams.get("path"), redirect: init.redirect });
+    throw new TypeError("unexpected redirect");
+  }) as unknown as typeof fetch;
+  const api = new EdostavkaApi(() => "user", fetchFn, { pause: { read: () => pause.until, save: (until) => void (pause.until = until) }, intervalMs: 0 });
+  await assert.rejects(api.call("GET", "basket"), (e) => e instanceof Unreachable && !(e instanceof Blocked));
+  assert.deepEqual(seen, [{ path: "basket", redirect: "error" }]);
+  assert.equal(pause.until, 0);
+});
+
+test("orders read before the time ended are kept", async () => {
+  const time = new AbortController();
+  const { shop } = fakeSite({ intercept: ({ path }) => (path === "orders/7" && time.abort(), undefined) });
+  const orders = await shop.orders(2, time.signal);
+  assert.equal(orders[0]!.products.length, 1);
+  assert.match(orders[1]!.status!, /not read/);
 });

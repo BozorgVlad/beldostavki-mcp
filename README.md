@@ -39,7 +39,7 @@ node dist/src/index.js --stores gippo,green
 
 ## Signing in
 
-Search works without a login. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
+Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is not found, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
 
 Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside.
 

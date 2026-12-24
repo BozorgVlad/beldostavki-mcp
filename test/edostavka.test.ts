@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SiteChanged } from "../src/errors.js";
 import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { Edostavka } from "../src/stores/edostavka.js";
 
@@ -21,7 +22,9 @@ const potatoes = {
   quantityInfo: { quantityInBasket: 7.8, quantityInOrder: 5.2, startOrderFrom: 5.2, division: 2.6, measure: "кг" },
 };
 
-function shopWith(answers: Record<string, unknown>, token: string | null = "user") {
+const profile = { dateRegistration: 1, currentRecipient: { address: "СЕКРЕТ" } };
+function shopWith(given: Record<string, unknown>, token: string | null = "user") {
+  const answers: Record<string, unknown> = { "user/short-profile": profile, ...given };
   const seen: { path: string; body: any }[] = [];
   const fetchFn = (async (url: string, init: RequestInit) => {
     const path = new URL(url).searchParams.get("path");
@@ -107,4 +110,37 @@ test("past orders count packs and keep products only", async () => {
 
 test("a missing product is said plainly", async () => {
   await assert.rejects(shopWith({}).shop.product("1"), /no such product/);
+});
+
+test("an account without an address is told whose prices these are, and is asked about once", async () => {
+  const basket = { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } };
+  const { shop, seen } = shopWith({ "search/full": search, "product/1": { product: sourCream }, basket, "user/short-profile": { ...profile, currentRecipient: null } });
+  assert.match((await shop.search(["сметана"], options)).note!, /address/);
+  assert.match((await shop.product("1")).note!, /address/);
+  assert.match((await shop.cart()).note!, /address/);
+  assert.equal(seen.filter((s) => s.path === "user/short-profile").length, 1);
+});
+
+test("a failed address check does not hide the results", async () => {
+  const { shop } = shopWith({ "search/full": search, "user/short-profile": "oops" });
+  const { results, note } = await shop.search(["сметана"], options);
+  assert.equal((results[0] as { products: any[] }).products.length, 2);
+  assert.match(note!, /could not be checked/);
+});
+
+test("a missing quantity is an error for goods in the cart and unknown for goods set aside", async () => {
+  const cart = (availableItems: object[], unavailableItems: object[]) => shopWith({ basket: { availableItems, unavailableItems, basketPrice: { paymentAmount: 1 } } }).shop.cart();
+  const none = { ...sourCream, quantityInfo: { measure: "шт", division: 1 } };
+  await assert.rejects(cart([none], []), SiteChanged);
+  await assert.rejects(cart([{ ...potatoes, productId: undefined }], []), SiteChanged);
+  const [aside] = (await cart([], [none])).unavailable!;
+  assert.deepEqual([aside!.id, aside!.quantity, aside!.sum, aside!.available], ["1357000", undefined, undefined, false]);
+  // Kilograms must not pass for packs.
+  const [noPack] = (await cart([{ ...potatoes, quantityInfo: { ...potatoes.quantityInfo, division: undefined } }], [])).items;
+  assert.equal(noPack!.quantity, undefined);
+});
+
+test("a smallest order between two packs is rounded up", async () => {
+  const { shop } = shopWith({ "product/1": { product: { ...potatoes, quantityInfo: { measure: "кг", division: 0.7, startOrderFrom: 1 } } } });
+  assert.equal((await shop.product("1")).product.minQuantity, 2);
 });

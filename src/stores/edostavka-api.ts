@@ -149,6 +149,8 @@ export class EdostavkaApi {
     try {
       const res = await this.fetchFn(url, {
         ...init,
+        // A redirect elsewhere would carry the login with it. The home page has none.
+        redirect: init ? "error" : "follow",
         headers: { ...(init?.headers as Record<string, string>), "User-Agent": USER_AGENT },
         signal: AbortSignal.timeout(REQUEST_MS),
       });
