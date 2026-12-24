@@ -67,7 +67,6 @@ interface RawBasket {
   gross_weight?: number;
   total?: number;
 }
-interface BasketAnswer { data?: RawBasket; current_free_delivery_min_total?: number }
 interface RawOrder { id: string; number?: string; status?: string; created_at?: string; is_delivery?: boolean; basket?: RawBasket }
 
 const byWeight = (p: RawProduct) => p.short_name_uom === "КГ";

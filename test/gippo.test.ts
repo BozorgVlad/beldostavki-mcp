@@ -54,7 +54,7 @@ function fakeSite({ signedIn = true, market = true, address = true, cart = { a: 
         address: market && address ? { id: "home", formatted: "Минск, улица, 1", flat: "5", code: "СЕКРЕТ", phone_number: "СЕКРЕТ" } : null,
         products,
         unavailable_products: state.setAside.map((id) => inStore(id, state.marketId)),
-        products_total: 10, total_discount: 0, delivery_cost: 5, package_cost: 0, gross_weight: 2, total: 15,
+        products_total: 10, total_discount: 0, delivery_cost: 5, package_cost: state.cart.bag ? 0.5 : 0, gross_weight: 2, total: 15,
       },
       current_free_delivery_min_total: 60,
     };
@@ -144,7 +144,8 @@ test("the cart counts packs, keeps bags apart and hides the address", async () =
   assert.deepEqual(cart.bags, [{ name: "Товар bag", quantity: 1, sum: 0.5 }]);
   assert.deepEqual(cart.unavailable!.map((i) => i.id), ["gone"]);
   assert.deepEqual(cart.delivery, { price: 5, freeFrom: 60 });
-  assert.equal(cart.siteTotal, 15);
+  // The total of the goods has no bags in it.
+  assert.deepEqual([cart.goodsTotal, cart.siteTotal], [9.5, 15]);
   assert.doesNotMatch(JSON.stringify(cart), /СЕКРЕТ|улица/);
 });
 
@@ -166,4 +167,12 @@ test("the address tool shows saved addresses without private details", async () 
 test("a changed answer is an error, not an empty cart", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: {} }) : undefined) });
   await assert.rejects(shop.cart(), SiteChanged);
+});
+
+test("a card gives the limit in packs, and a missing product is said plainly", async () => {
+  const { shop } = fakeSite();
+  assert.equal((await shop.product("few")).product.maxQuantity, 5);
+  assert.equal((await shop.product("cheese")).product.maxQuantity, 3);
+  assert.equal((await shop.product("banana")).product.maxQuantity, 90);
+  await assert.rejects(shop.product("nothing"), /no such product/);
 });
