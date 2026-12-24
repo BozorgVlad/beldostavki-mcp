@@ -1,0 +1,295 @@
+# beldostavki-mcp: one MCP server for three grocery stores
+
+Date: 2026-12-24. Status: approved by the user.
+
+## Goal
+
+Today there are three separate MCP servers: Edostavka (Evroopt's online store), Gippo and Green. Together they expose 22 tools that share names but differ in units, ids and response formats. We want one server that lets an agent:
+
+- search all stores at once, or only the ones the user named;
+- fill the cart of one chosen store;
+- compare the cost of a shopping list across stores fairly;
+- spend no context on fields that do not help it choose.
+
+Clients: Claude, Pi, T3. The server runs locally over stdio. It never places or pays for an order.
+
+## Language
+
+Code, comments, docs, tool descriptions, field names, enum values and error messages are in English. Product names, descriptions and reviews stay as the store wrote them. Search queries are in Russian, because the stores' search expects it, and the tool description says so. The local login page stays in Russian, as it is now.
+
+## Tools
+
+Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt (Евроопт) means `edostavka`.
+
+| Tool | Input | Stores |
+|---|---|---|
+| `search_products` | `queries`, `stores?`, `limit?`, `page?`, `sort?` | all by default |
+| `get_product` | `store`, `id` | one |
+| `compare_basket` | `items`, `stores?` | all by default |
+| `get_cart` | `stores?` | all by default |
+| `update_cart` | `store`, `items` | one, required |
+| `get_orders` | `stores?`, `last?` | all by default |
+| `login` | `store` | one, required |
+| `get_delivery_address` | `store` | `gippo` or `green` |
+| `set_delivery_address` | `store`, `savedId` | `gippo` or `green` |
+
+- Writes have no default store.
+- Reads and writes are separate tools, so a client can allow reads without prompting. `readOnlyHint` and `destructiveHint` are set per tool.
+- A product id is always a string. The server checks its format for the given store.
+- Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
+- The Edostavka address is entered by the user in the login window, as now.
+
+### Connecting a single store
+
+By default the server serves all three stores. `--stores` takes a comma-separated list and limits it, so one store can be connected on its own from the same code:
+
+```bash
+claude mcp add --scope user edostavka -- node "<path>/beldostavki-mcp/dist/src/index.js" --stores edostavka
+```
+
+The `store` and `stores` values then list only the enabled stores. Tools that no enabled store supports are not registered: with only `edostavka`, the two delivery address tools are absent. An unknown store name stops the server with a clear error.
+
+## Search
+
+The server does not cut the number of products to save tokens. The agent chooses `limit`: 1 to 30 per query per store, 10 by default, and uses `page` for more. `total` always reports how many products the store found. Results are grouped by store, then by query.
+
+A long list across three stores can exceed the result size Claude Code accepts by default, so `search_products` declares a higher limit with `anthropic/maxResultSizeChars`.
+
+Search needs no login. The tool description says not to call `login` just to search. Without a login or an address, prices come from the store's default location and the response carries a note.
+
+### Sorting and ratings
+
+`sort` is `relevance` (default), `cheap`, `expensive`, `rating` or `popular`.
+
+| | Edostavka | Gippo | Green |
+|---|---|---|---|
+| `cheap`, `expensive` | yes | no | yes |
+| `rating`, `popular` | yes | no | no |
+| Rating in search results | yes | yes, if the product has any | no |
+| Reviews in `get_product` | yes | no | no |
+
+- A store that does not support the requested sort returns its normal order with `sortApplied: "relevance"`. The server never pretends to have sorted.
+- A rating always comes with its count. The tool description says that one or two ratings mean almost nothing.
+- Each store's ratings come from its own buyers, so they are not directly comparable across stores.
+
+## What responses contain
+
+Every field must help choose a product or prevent a mistake. Empty values are omitted.
+
+| Response | Kept | Dropped |
+|---|---|---|
+| Search | `id`, `name`, `price`, `priceWithCard`, `per` (if kg), `pack`, `packPrice`, `size`, `unitPrice`, `minQuantity` and `step` (if above 1), `rating`, `ratingCount`, `oldPrice`, `adultsOnly`, `available: false` | link, stock, `available: true`, gross weight unless no size is known |
+| Search, brand | only if the name does not include it | repeated brand |
+| Product card | everything useful: link, stock, ingredients, nutrition, storage, reviews | the site's internal fields |
+| Cart | `id`, `name`, `quantity`, `sum`, `size`, `unitPrice`, `available: false`, totals, delivery terms, `cartUrl` | other product card fields, the user's address |
+| Orders | `date`, `kind`, `status`, products with `id`, `name` and `quantity` in cart units | receiver, address, phone |
+| `update_cart` | requested products, any other line that changed, `status`, `reason`, new total, `cartUrl`, warnings | the full cart |
+
+The store name and notes appear once per store, not on every product.
+
+`price` is always what a buyer pays without a loyalty card, and `priceWithCard` is the card price. The old servers disagreed: Gippo's `price` could require its card, Green's did only if a card was linked.
+
+The user's address is returned only by the address tools. `last` in `get_orders` is 1 to 8 per store, 3 by default. Green also includes in-store purchases made with its card, marked in `kind`. Cancelled orders keep their status, so they are not taken for purchases.
+
+Guideline: at most 80 tokens per product on average in search results. The old servers use about 150 for Gippo and 80 for Green; the trimmed format measured 68 and 41. A test checks the field set and the response size.
+
+## Units
+
+`quantity` always means pieces, or packs for goods sold by weight.
+
+- **Edostavka.** A product is sold by weight when `quantityInfo.measure === "кг"`. Do not trust `soldByWeight`: it is `false` for potatoes. The site receives `quantity × division` kilograms; reading back is `quantityInBasket / division`. Both are rounded, because 3 × 2.6 and 18.2 / 2.6 are not exact in floating point. `division` is looked up before writing. `startOrderFrom` can differ from `division`, so the minimum is converted and returned separately. `measurePrice` has two formats: the product card and the cart return text (`Цена за 1 кг. 9,20 р.`), which is parsed into a number and a unit; search returns a bare number (`10.03`) without a unit.
+- **Gippo.** The site receives `quantity × pass_scales_step` kilograms.
+- **Green.** The site itself counts packs of `weightStep` grams.
+
+A pack can be a range: "2.5 - 2.6 кг", "0,8-1,5кг". Stores compute the sum from a single number, often the maximum, so the server returns that sum with `approx: true`, plus `sumMin` for the lightest pack when the range is known.
+
+Money is calculated in whole kopecks. A product sold by weight with no known step is shown but cannot be added to the cart.
+
+The price per kilogram or litre comes from the store. If the store gives none, the server computes it only when the size is clear. Litres are never converted to kilograms. Gross weight (`grossKg`) is never used for this. An unclear size, such as `300г/170г`, yields no unit price rather than a guess.
+
+## compare_basket
+
+### Input
+
+Up to 50 items. For each one the agent passes the products it picked, at most one per store:
+
+```json
+{
+  "stores": ["edostavka", "gippo", "green"],
+  "items": [
+    {
+      "name": "молоко 2,5%",
+      "picks": [
+        { "store": "gippo", "id": "994675c5-ee2e-48f8-9678-be6f27d280f8", "quantity": 2, "match": "exact" },
+        { "store": "edostavka", "id": "149747", "quantity": 2, "match": "similar" }
+      ]
+    }
+  ]
+}
+```
+
+Each pick has its own quantity because pack sizes differ between stores. `match` is `exact`, `similar` or `substitute`. The agent sets it and the server echoes it back. `exact` means the same product: brand, variety and size all agree.
+
+### What the server returns
+
+The server reports numbers and never names a winner. The agent explains the result to the user.
+
+For each store:
+
+- `lines`: `id`, `quantity`, `match`, `sum`, and the total weight or volume if known;
+- `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs;
+- `goodsTotalMin` if some packs have a weight range;
+- `notPicked` items with their `candidates`, `unavailable` and `notAttempted` items, as separate lists;
+- `delivery`: only what the store itself supplied, otherwise `null`.
+
+For the whole call:
+
+- `commonTotal` per store, over only the items priced in every store that answered. Failed stores are left out and named;
+- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. On goods alone a split can never cost more than one store, so the response says how many deliveries it needs.
+
+Bags are never part of goods totals.
+
+### Finding the same product in another store
+
+If an item has no pick in one of the requested `stores`, the server looks for the same product there, in this order:
+
+1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
+2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
+3. **Candidates by attributes.** One search in the target store, filtered by brand, size and fat percentage. Up to 3 products are returned in `candidates` with `id`, `name`, `size` and `price`. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
+
+The first two are priced like a pick, with the same number of packs. The lookups run after the picks are priced and stop when the time budget ends. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
+
+**Barcode rules**
+
+- A match counts only if the barcode on the found product is equal. Green's search corrects queries and can return something else.
+- Only codes of 8, 12, 13 or 14 digits are used. In-store codes (13 digits starting with 2) are not.
+
+**Attribute rules**
+
+- The query is the first word of the name, the brand and the fat percentage.
+- Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. One name may contain the other.
+- Sizes must be equal within 1%, multipacks included: `8х62.5 г` is 500 g. Percentages must be equal if both names have one.
+- If the brand or the size is unknown, there are no candidates.
+- Nutrition is not used: it is often missing, and different flavours have the same values.
+
+**Remembered pairs**
+
+- When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
+- A pair is not saved if the sizes or percentages are known and differ, or if a product is sold by weight.
+- A later `exact` pick replaces the old one. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
+
+**Why it works this way (measured 2026-12-24)**
+
+- Edostavka has no barcode. None was found in three live product cards, and its search returned nothing for four barcodes taken from Gippo.
+- In a sample of 60 Green products, 23 were found in Gippo by barcode.
+- Brand, size, percentage and name words were tried on 165 Green products against 1,025 from Gippo, with barcodes as the answer key. The rule gave a single product 52 times and it was the right one 46 times. The errors were mostly another variety of the same brand. This is why the server returns candidates and does not decide.
+- In 20 searches on Edostavka, about 10 products were really sold there, judged by name. The rule returned 8 of them. The other 2 were multipacks, which the size rule above now covers.
+- InfoPrice.by finds Evroopt shelf prices by barcode, but its product numbers are not Edostavka's, the prices are from physical stores, and its API uses its own site's key. It is not used.
+
+### Delivery terms known on 2026-12-24
+
+| | Edostavka | Gippo | Green |
+|---|---|---|---|
+| Standard | 0 BYN | 5 BYN, free from 60 | unknown |
+| Minimum order | 79–99 BYN, depends on the slot | unknown | unknown |
+| Express | 11.99 BYN, no minimum | unknown | unknown |
+
+These numbers are not hardcoded. The server reads them from the site and treats them as unknown when the site does not return them. For Edostavka the minimum order is `minOrderAmount` of each slot in `GET basket/slots` (needs a login; lists `standard` and `express`; `0` means no minimum). The answer is about 58 KB for 328 slots, so only the distinct minimums per type are returned to the model. `POST basket/set-slot` changes the user's choice and is never called.
+
+## Cart
+
+- `update_cart` sets the final quantity. 0 removes the product. Other products are left alone.
+- Additions are written before removals. If an addition fails, removals are skipped, so a failed swap does not lose the old product.
+- After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
+- Statuses: `ok`, `adjusted`, `failed`, `unknown` and `not_attempted`.
+- A write that timed out is `unknown` unless the cart already shows the wanted quantity. It is never repeated.
+- A product kept in the cart but out of stock is reported as unavailable, not as a plain `ok`.
+- The Green warning that the browser may overwrite the cart is kept.
+- Bags are listed separately, cannot be edited and are left out of past orders. Green's write must still send them, because it replaces the whole cart.
+- An address change is verified against the requested id. The response lists cart products that became unavailable.
+
+**Lock.** Claude, Pi and T3 each start their own server process. Green replaces the whole cart on every write, so two writes at once can lose products; the review reproduced this. The server holds a Windows named pipe, `\\.\pipe\beldostavki-mcp-<store>`, while it changes a cart or an address or saves a login. A second process cannot open the same pipe, and Windows releases it if the owner dies. Another process waits up to 5 seconds, then answers `busy` with nothing written. On other systems version 1 has no lock between processes, and the README says so. The lock cannot stop the user's own browser or phone.
+
+The saved login is read once per operation, so a login in another client cannot split one update across two accounts.
+
+## Time budget
+
+Requests to one store run one at a time, and some clients give up after about 60 seconds. Adding 50 new products to Gippo takes 152 requests, so a call must be able to stop cleanly.
+
+- Every call has 55 seconds, including the wait for the lock. One request has 10.
+- Reads start no request after 45 seconds.
+- Writes start none after 35, then the cart is checked.
+- Queries and items that were not reached are returned as `not_attempted`.
+
+## Failures
+
+Stores answer independently and in parallel. A store's status is `ok`, `login_required`, `address_required`, `busy` or `failed` with a reason. The whole call is an error only if no store answered. An empty result and a failure are different answers. One store's results never stand in for another's. An unexpected answer to one query does not discard the others.
+
+**Blocks.** The body is checked before the status code: an HTML page means the store is blocked, never `login_required`. After an HTML page or HTTP 429, or a 403 that is not a login refusal, the server sends that store nothing more in this call. The response says that the site requires a browser check or limits requests. The server does not bypass the check, forge cookies or headers, or retry. The login window also stops with this reason instead of polling.
+
+**Edostavka only: pause, pacing and cache.** These are already implemented in `edostavka-mcp` and are ported from there.
+
+- After a block the server leaves the site alone for one hour, then tries once. The time is kept in `~/.edostavka-mcp/blocked-until`, so all clients wait together, and the response says when the pause ends.
+- An HTML 403 on a saved login can also mean that the login expired. The server then asks for a profile as a guest: if guests are served, the answer is `login_required`; if not, it is a block.
+- Requests start at least 0.5 seconds apart in each server process. A refused login is skipped by searches for 5 minutes, not tried for every query, and is used again as soon as it works.
+- A repeated identical search is answered from memory for 5 minutes. The cache is dropped after a login. Carts and product cards are never cached.
+
+A missing or malformed required field (id, quantity, unit, price, total) is an error, not a zero.
+
+## Security and privacy
+
+- Each store has its own client with a fixed origin, login file and format check. The origin is checked before the login is attached, and API redirects are refused. A test proves that no store's login reaches another host.
+- Gippo and Green barcode and catalogue requests are sent without a login. Edostavka search uses the saved login if there is one, and the response says when it fell back to a guest session. Green searches go to Diginetica, as they do on Green's own site.
+- The login page keeps its random address, Host check and JSON-only requests. The limit of five codes is enforced before each request, and nothing is saved after the login has ended. Today parallel requests bypass that limit.
+- Login attempts and their addresses are kept per store. SMS requests have a cooldown per store.
+- Temporary Edostavka browser profiles are also cleaned up at startup.
+- Text written by a site is data, not instructions. Site messages go in their own `siteMessage` field, with control characters removed and the length capped.
+- Tokens, the phone number and the SMS code never reach the model's context.
+
+## Edostavka live check
+
+On 24 December the site first returned a browser check, then 403, then stopped responding. Therefore:
+
+- the code is ported and tested against a fake API with the field formats of a real cart, but no real addresses, names, phones or tokens;
+- reads and cart writes are enabled, and the store reports `failed` when they fail.
+
+Checked on the live site later on 24 December, reads only: search, sorting by rating, product card, cart and delivery slots work, and no block followed. Sorting by rating ranks every text match, so `сметана` starts with sour cream flavoured chips. The `search_products` description therefore tells the agent to use a precise query, or to keep `relevance` and compare ratings itself.
+
+Cart writes were checked too, through the old server and with the user's consent: bananas (`division` 1.2) sent as 1.2 kg were stored as 1.2, the total grew by 1.2 × 4.99, and quantity 0 removed them. The other lines did not change. Several packs and quantities that are not a multiple of `division` were not tried.
+
+## Code
+
+A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextprotocol/server` and `zod`).
+
+| File | Responsibility |
+|---|---|
+| `src/index.ts` | tool definitions and startup |
+| `src/stores/types.ts` | shared product, cart and store types |
+| `src/stores/edostavka.ts`, `gippo.ts`, `green.ts` | site requests and mapping to the shared types |
+| `src/compare.ts` | comparison logic, no network |
+| `src/size.ts` | size and pack parsing |
+| `src/match.ts` | barcode, brand and size rules, remembered pairs |
+| `src/login/` | login page for Gippo and Green, browser window for Edostavka |
+| `src/session.ts` | saved logins |
+| `src/lock.ts` | lock between processes |
+| `src/errors.ts` | errors the model can act on |
+
+Saved logins stay where they are (`~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`), so nobody has to sign in again.
+
+## Testing
+
+- The current 90 tests are ported and adapted to the new format.
+- New tests cover quantity conversion for each store, size parsing, the field set and response size, a sort the store does not support, partial failure, `--stores`, the lock between two processes, a write that lands after a timeout, a cart line lost to another writer, the time budget, a blocked site, logins staying with their own store, and `compare_basket` (missing items, a failed store, unknown delivery, card prices, weight ranges, split), and matching (equal and unequal barcodes, brands in two alphabets, multipacks, candidates never counted in totals, remembered pairs).
+- About 20 real requests run on the old servers and the new one: was the right store and product chosen, and how many calls and tokens did it take. Real carts are changed only with the user's consent.
+
+## Switching over
+
+1. Connect the new server in Claude, Pi and T3 with `--stores gippo,green`, and disconnect the old Gippo and Green servers there. Keep the old Edostavka server connected.
+2. After the new server's Edostavka adapter passes the same live check, remove `--stores` and disconnect the old Edostavka server.
+3. Keep the three old repositories as they are. They are not archived, and any of them can still be connected separately.
+
+Do not connect an old server and the new one to the same store at the same time: the old one ignores the lock.
+
+## Out of scope for version 1
+
+Finding the cheapest split with delivery costs, meal planning, price history, automatic substitutions, deciding by name that two products are the same, a CLI, publishing to npm, and a remote server for phone and web.
