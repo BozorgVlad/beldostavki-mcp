@@ -37,6 +37,9 @@ export async function found<T>(store: StoreName, answer: Promise<T>): Promise<T>
 /** For past orders: the store weighed the goods, so the kilograms are not a whole number of packs. */
 export const wholePacks = (packs: number | undefined) => packs && Math.max(1, Math.round(packs));
 
+/** Codes that mean the same goods in every store. Those starting with 2, and short ones starting with 0, are given by the store itself. */
+export const realBarcodes = (codes: unknown[]) => [...new Set(codes.map(String))].filter((c) => /^(\d{8}|\d{12,14})$/.test(c) && !/^(0?2\d{12}|[02]\d{7})$/.test(c));
+
 const minskDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Minsk" });
 /** From an ISO string or from seconds. */
 export function day(value: string | number | undefined): string | undefined {

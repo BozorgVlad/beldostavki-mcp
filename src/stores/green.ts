@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, round2 } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, realBarcodes, round2 } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
 import type { Cart, CartLine, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -44,6 +44,9 @@ interface RawProduct {
   storageConditions?: string;
   manufacturer?: string;
   producingCountry?: string;
+  /** Codes are only in the card. */
+  gtin?: string | null;
+  barcodes?: { code?: string }[] | null;
 }
 interface RawAddress {
   id?: number;
@@ -122,6 +125,8 @@ function toProduct(p: RawProduct): Product {
   };
 }
 
+const barcodesOf = (p: RawProduct) => realBarcodes([p.gtin, ...(p.barcodes ?? []).map((b) => b.code)]);
+
 /** Unknown rather than wrong. */
 function lineTotal(p: Product, quantity: number): number | undefined {
   const size = p.byWeight ? p.packKg : 1;
@@ -177,21 +182,49 @@ export class Green implements Store {
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
     const ctx = await this.#context(signal);
     const results = await eachQuery(queries, async (st) => {
-      const r = await this.api.call<{ totalHits?: number; products?: { id: string }[] }>("GET", SEARCH_URL, {
-        query: {
-          st, apiKey: SEARCH_KEY, strategy: "advanced_xname,zero_queries", regionId: ctx.storeId,
-          size: limit, offset: (page - 1) * limit, sort: SORTS[sort] ?? SORTS.relevance,
-          fullData: true, withCorrection: true, withFacets: false, showUnavailable: false, withSku: false,
-        },
-        guest: true,
-        signal,
-      });
-      // Only the order comes from the engine: it answers for unknown stores too, so prices and stock are asked from Green.
-      const ids = list("green", r?.products, "products").map((p) => Number(p.id));
+      const { total, ids } = await this.#find(st, ctx, { limit, page, sort }, signal);
       const found = await this.#list(ids, ctx.storeId, signal);
-      return { total: r.totalHits, products: ids.flatMap((id) => found.find((p) => p.id === id) ?? []).map(toProduct) };
+      return { total, products: ids.flatMap((id) => found.find((p) => p.id === id) ?? []).map(toProduct) };
     });
     return { note: noteFor(ctx), sortApplied: SORTS[sort] ? undefined : "relevance", results };
+  }
+
+  /** Only the order comes from the engine: it answers for unknown stores too, so prices and stock are asked from Green. */
+  async #find(st: string, { storeId }: Context, { limit, page, sort }: SearchOptions, signal?: AbortSignal) {
+    const r = await this.api.call<{ totalHits?: number; products?: { id: string }[] }>("GET", SEARCH_URL, {
+      query: {
+        st, apiKey: SEARCH_KEY, strategy: "advanced_xname,zero_queries", regionId: storeId,
+        size: limit, offset: (page - 1) * limit, sort: SORTS[sort] ?? SORTS.relevance,
+        fullData: true, withCorrection: true, withFacets: false, showUnavailable: false, withSku: false,
+      },
+      guest: true,
+      signal,
+    });
+    return { total: r?.totalHits, ids: list("green", r?.products, "products").map((p) => Number(p.id)) };
+  }
+
+  async barcodes(ids: string[], signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    return each(ids, async (id) => barcodesOf(await this.#card(id, ctx, signal)));
+  }
+
+  async byBarcode(codes: string[][], signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    return each(codes, async (same) => {
+      for (const code of same) {
+        const { ids } = await this.#find(code, ctx, { limit: 1, page: 1, sort: "relevance" }, signal);
+        // The search corrects queries and may return something else, so only an equal code counts.
+        const p = ids[0] ? await this.#card(String(ids[0]), ctx, signal) : undefined;
+        if (p && barcodesOf(p).some((c) => same.includes(c))) return toProduct(p);
+      }
+      return undefined;
+    });
+  }
+
+  async #card(id: string, { storeId }: Context, signal?: AbortSignal): Promise<RawProduct> {
+    const p = await found("green", this.api.call<RawProduct>("GET", `products/${id}`, { query: { storeId }, guest: true, signal }));
+    if (typeof p?.title !== "string") throw new SiteChanged("green", "no title");
+    return p;
   }
 
   /** Unknown ids and goods the store does not carry are missing from the answer. */
@@ -214,8 +247,7 @@ export class Green implements Store {
 
   async product(id: string, signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    const p = await found("green", this.api.call<RawProduct>("GET", `products/${id}`, { query: { storeId: ctx.storeId }, guest: true, signal }));
-    if (typeof p?.title !== "string") throw new SiteChanged("green", "no title");
+    const p = await this.#card(id, ctx, signal);
     return {
       product: toProduct(p),
       details: {

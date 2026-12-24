@@ -209,6 +209,9 @@ test("prices of many products are read one by one, a missing one keeps the other
   assert.deepEqual(products.map((o) => ("error" in o ? o.error.http : o.value.price)), [2.5, 404, 5]);
   assert.equal(note, undefined);
   assert.equal(seen.filter((s) => s.request === "GET shop/basket").length, 1);
+  const coded = fakeSite({ intercept: (r) => (r === "GET guest/shop/products/a" ? json(product("a", {}, { barcode: "4810000000011" })) : undefined) });
+  const [first] = (await coded.shop.products(["a"])).products;
+  assert.deepEqual(first && "value" in first && first.value.barcodes, ["4810000000011"]);
 });
 
 test("delivery terms do not show the free delivery of another cart as the price", async () => {
@@ -216,4 +219,12 @@ test("delivery terms do not show the free delivery of another cart as the price"
   assert.equal(await fakeSite({ address: false }).shop.delivery(), null);
   const free = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60 }) : undefined) });
   assert.deepEqual(await free.shop.delivery(), { price: undefined, freeFrom: 60 });
+});
+
+test("a product is found by barcode only if the code is equal", async () => {
+  const hits = [product("a", {}, { barcode: "4810000000011" }), product("b", {}, { barcode: "4810000000028" })];
+  const { shop, seen } = fakeSite({ intercept: (r) => (r === "GET guest/shop/products" ? json({ data: hits }) : undefined) });
+  const outcomes = await shop.byBarcode([["4810000000028"], ["4810000000035"]]);
+  assert.deepEqual(outcomes.map((o) => ("error" in o ? o.error : o.value?.id)), ["b", undefined]);
+  assert.deepEqual(seen.filter((s) => s.request === "GET guest/shop/products").map((s) => s.query.get("search")), ["4810000000028", "4810000000035"]);
 });

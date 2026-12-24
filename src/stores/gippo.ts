@@ -1,6 +1,6 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
+import { clean, day, each, eachOrder, eachQuery, found, list, number, realBarcodes, round2, round3, wholePacks } from "./shared.js";
 import { type Site, SiteApi } from "./site-api.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
 import { cartLine } from "./view.js";
@@ -36,6 +36,7 @@ interface RawMarket {
 }
 interface RawProduct {
   id: string;
+  barcode?: string | null;
   title: string;
   slug?: string;
   breadcrumbs?: { slug: string }[] | null;
@@ -125,6 +126,7 @@ function toProduct(p: RawProduct, marketId: number | undefined): Product {
     rating: p.rate_count ? (p.rate ?? undefined) : undefined,
     ratingCount: p.rate_count || undefined,
     adultsOnly: p.age_restrict?.restrict ? true : undefined,
+    barcodes: realBarcodes([p.barcode]),
     available: max > 0,
     url: p.slug && p.breadcrumbs?.length ? `${SITE}/${[...p.breadcrumbs.map((b) => b.slug), p.slug].join("/")}` : `${SITE}/(modal:product/${p.id})`,
   };
@@ -173,14 +175,32 @@ export class Gippo implements Store {
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
     const ctx = await this.#context(signal);
     const results = await eachQuery(queries, async (search) => {
-      const r = await this.api.call<{ data?: RawProduct[]; meta?: { total?: number } }>("GET", "guest/shop/products", {
-        query: { market_id: ctx.market.id, search, per_page: limit, page },
-        guest: true,
-        signal,
-      });
-      return { total: r?.meta?.total, products: list("gippo", r?.data, "data").map((p) => toProduct(p, ctx.market.id)) };
+      const { total, products } = await this.#find(search, limit, page, ctx, signal);
+      return { total, products: products.map((p) => toProduct(p, ctx.market.id)) };
     });
     return { note: noteFor(ctx), sortApplied: sort === "relevance" ? undefined : "relevance", results };
+  }
+
+  async #find(search: string, per_page: number, page: number, { market }: Context, signal?: AbortSignal) {
+    const r = await this.api.call<{ data?: RawProduct[]; meta?: { total?: number } }>("GET", "guest/shop/products", {
+      query: { market_id: market.id, search, per_page, page },
+      guest: true,
+      signal,
+    });
+    return { total: r?.meta?.total, products: list("gippo", r?.data, "data") };
+  }
+
+  async byBarcode(codes: string[][], signal?: AbortSignal) {
+    const ctx = await this.#context(signal);
+    return each(codes, async (same) => {
+      for (const code of same) {
+        const { products } = await this.#find(code, 3, 1, ctx, signal);
+        // The search is loose, so only an equal code counts.
+        const p = products.find((x) => x.barcode && same.includes(String(x.barcode)));
+        if (p) return toProduct(p, ctx.market.id);
+      }
+      return undefined;
+    });
   }
 
   async product(id: string, signal?: AbortSignal) {

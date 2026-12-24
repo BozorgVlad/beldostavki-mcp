@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NotAttempted, ShopError, Unreachable } from "../src/errors.js";
-import { clean, day, each, eachQuery } from "../src/stores/shared.js";
+import { clean, day, each, eachQuery, realBarcodes } from "../src/stores/shared.js";
 
 test("one failed query keeps the others, all failed is an error", async () => {
   const results = await eachQuery(["a", "b"], async (q) => {
@@ -38,4 +38,8 @@ test("a batch keeps one outcome for each item, and stops after a lost connection
   });
   assert.deepEqual(outcomes.map((o) => ("error" in o ? o.error.status : o.value)), [10, "failed", "failed", "not_attempted"]);
   await assert.rejects(each([1], async () => { throw new TypeError("bug"); }), TypeError);
+});
+
+test("codes given by a store itself are not barcodes", () => {
+  assert.deepEqual(realBarcodes(["4810319015246", "4810319015246", "46024756", "2200012345678", "02200012345678", "20012345", "00012345", "12345", null, undefined]), ["4810319015246", "46024756"]);
 });

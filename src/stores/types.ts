@@ -36,6 +36,8 @@ export interface Product {
   rating?: number;
   ratingCount?: number;
   adultsOnly?: true;
+  /** Only where the answer of the store has them; never shown to the model. */
+  barcodes?: string[];
   available: boolean;
   url?: string;
 }
@@ -99,6 +101,10 @@ export interface Store {
   product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string | undefined }>;
   /** Prices and stock of many products, one outcome for each id. */
   products(ids: string[], signal?: AbortSignal): Promise<{ products: Outcome<Product>[]; note?: string | undefined }>;
+  /** Codes of products whose list answers lack them. Only Green needs it. */
+  barcodes?(ids: string[], signal?: AbortSignal): Promise<Outcome<string[]>[]>;
+  /** For each list of codes, the product that has one of them, if the store sells it. Edostavka knows no codes. */
+  byBarcode?(codes: string[][], signal?: AbortSignal): Promise<Outcome<Product | undefined>[]>;
   cart(signal?: AbortSignal): Promise<Cart>;
   /** Delivery terms that do not depend on what is in the cart now; null when the store reports none. */
   delivery(signal?: AbortSignal): Promise<object | null>;
