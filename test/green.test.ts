@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GREEN, SiteApi } from "../src/stores/site-api.js";
+import { LoginRequired, Unreachable } from "../src/errors.js";
+import { Green } from "../src/stores/green.js";
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+const product = (id: number, extra: object = {}) => ({
+  id,
+  title: `Товар ${id} `,
+  unit: "piece",
+  weightStep: null,
+  limitInOrder: null,
+  storeProduct: { price: 300, priceWithSale: 250, isActive: true },
+  ...extra,
+});
+
+/** Imitates what the live site was seen doing on 2026-12-23. */
+interface Options {
+  address?: boolean;
+  signedIn?: boolean;
+  zoneStore?: number | null;
+  user?: object;
+  cartStatus?: string;
+  /** Return a response, or throw, to replace the normal answer. `site.cart` may be changed meanwhile. */
+  intercept?: (request: string, site: { cart: { productId: number; quantity: number }[] }, body: any) => Response | undefined;
+}
+function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, cartStatus = "new", intercept }: Options = {}) {
+  const catalog: Record<number, any> = {
+    1: product(1),
+    2: product(2, { unit: "weight", weightStep: 900, storeProduct: { price: 899, priceWithSale: 899, isActive: true } }),
+    3: product(3, { limitInOrder: 5 }),
+    // The site gives the limit of weighed goods in grams: 3 packs.
+    5: product(5, { unit: "weight", weightStep: 1500, limitInOrder: 4500 }),
+    6: product(6, { storeProduct: { price: 1839, priceWithSale: 1839, isActive: true, bonusCardDiscountPrice: 1287, bonusCardDiscountSale: 30 }, filters: [{ key: "discount" }] }),
+    7: product(7, { title: undefined, storeProduct: { isActive: true } }),
+    4: product(4, { storeProduct: { price: 1, priceWithSale: 1, isActive: false } }),
+    99: product(99, { title: "Пакет-майка (39/9,5-60,23мкм) белый", categoriesIds: [905], storeProduct: { price: 29, priceWithSale: 29, isActive: true } }),
+  };
+  // A bag the site added by itself: an update must keep it.
+  const site = { cart: [{ productId: 1, quantity: 1 }, { productId: 99, quantity: 1 }] };
+  const seen: { method: string; path: string; query: URLSearchParams; cookie?: string; body: any }[] = [];
+
+  const fetchFn = (async (url: URL, init: RequestInit) => {
+    const u = new URL(url);
+    const path = u.host === "sort.diginetica.net" ? "SEARCH" : u.pathname.replace("/api/v1/", "");
+    const cookie = (init.headers as Record<string, string>).Cookie;
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    seen.push({ method: init.method!, path, query: u.searchParams, cookie, body });
+    if (!["SEARCH", "stores"].includes(path) && !path.startsWith("products") && !path.startsWith("zones") && !cookie) {
+      return json({ status: 401, errors: [{ message: "Unauthorized" }] }, 401);
+    }
+    const replaced = intercept?.(`${init.method} ${path}`, site, body);
+    if (replaced) return replaced;
+    switch (`${init.method} ${path}`) {
+      case "GET users/me":
+        // The store saved with the address is stale: the zone decides.
+        return json({ deliveryTypeId: "courier", deliveryAddressId: 7, deliveryAddress: address ? { storeId: 2, locality: "Минск", street: "улица", build: "1", lat: 53.9, lon: 27.5 } : null, ...user });
+      case "PATCH users/me":
+        return json({});
+      case "GET users/me/delivery-addresses":
+        return json([{ id: 7, storeId: 2, locality: "Минск", street: "улица", build: "1", apartment: "5", entrance: 2, intercom: "СЕКРЕТ", lat: 53.9, lon: 27.5 }]);
+      case "GET zones/by-geo/53.9/27.5":
+        return zoneStore ? json({ id: 77, name: "Ближняк", storeId: zoneStore }) : json({ status: 404, errors: [{ field: "lat", message: "ZONE_NOT_FOUND" }] }, 404);
+      case "GET stores":
+        return json([{ id: 2, name: "Green-2" }, { id: 21, name: "Green-11", additionalAddressInfo: "пр. Партизанский 182" }]);
+      case "GET SEARCH":
+        // 404 is in the search index but not in the store.
+        return json({ totalHits: 9, products: [{ id: "2", price: "0.01" }, { id: "404", price: "1" }, { id: "1", price: "0.01" }] });
+      case "GET products":
+        return json({ items: u.searchParams.getAll("ids[]").map(Number).filter((id) => catalog[id]).map((id) => catalog[id]) });
+      case "GET carts/":
+        return json({ id: 5, status: cartStatus, cartProducts: site.cart });
+      case "GET carts/5/products":
+        return json(site.cart.map((l) => catalog[l.productId]).filter(Boolean));
+      case "PUT carts/5/products":
+        site.cart = body.products;
+        return json({ id: 5, cartProducts: site.cart });
+      case "GET orders":
+        return json({
+          items: [
+            { id: 1, isOffline: true, resultSum: 0, submitDateTime: "2026-11-08T22:30:00Z", phoneNumber: "СЕКРЕТ", receiverName: "СЕКРЕТ", shortProducts: [{ ...catalog[2], orderDetail: { quantity: 2 } }] },
+          ],
+        });
+    }
+    return json({ status: 404, errors: [{ message: "NOT_FOUND" }] }, 404);
+  }) as unknown as typeof fetch;
+
+  const shop = new Green(new SiteApi(GREEN, () => (signedIn ? "Authorization=user" : undefined), fetchFn));
+  return { shop, seen, cart: () => site.cart, puts: () => seen.filter((s) => s.method === "PUT").length };
+}
+
+const options = { limit: 5, page: 1, sort: "relevance" as const };
+const productsOf = (r: { results: unknown[] }) => (r.results[0] as { products: any[] }).products;
+
+test("search takes the order from the engine, prices from the store of the address", async () => {
+  const { shop, seen } = fakeSite();
+  const answer = await shop.search(["товар"], options);
+  assert.equal(answer.note, undefined);
+  const products = productsOf(answer);
+  assert.deepEqual(products.map((p) => p.id), ["2", "1"]);
+  assert.deepEqual([products[0].byWeight, products[0].price, products[0].packKg, products[0].packPrice], [true, 8.99, 0.9, 8.09]);
+  assert.deepEqual([products[1].price, products[1].oldPrice], [2.5, 3]);
+  assert.equal(seen.find((s) => s.path === "products")!.query.get("storeId"), "21");
+  assert.ok(seen.filter((s) => ["SEARCH", "products"].includes(s.path)).every((s) => !s.cookie));
+});
+
+test("price sorts are passed on, rating is admitted as unsupported", async () => {
+  const { shop, seen } = fakeSite();
+  assert.equal((await shop.search(["товар"], { ...options, sort: "cheap" })).sortApplied, undefined);
+  assert.equal(seen.find((s) => s.path === "SEARCH")!.query.get("sort"), "PRICE_ASC");
+  assert.equal((await shop.search(["товар"], { ...options, sort: "rating" })).sortApplied, "relevance");
+});
+
+test("the card price is always separate, even when a card is linked", async () => {
+  for (const bonusCards of [[], [{}]]) {
+    const { shop } = fakeSite({
+      user: { bonusCards },
+      intercept: (r) => (r === "GET SEARCH" ? json({ totalHits: 1, products: [{ id: "6" }] }) : undefined),
+    });
+    const [p] = productsOf(await shop.search(["товар"], options));
+    assert.deepEqual([p.price, p.priceWithCard], [18.39, 12.87]);
+  }
+});
+
+test("without a login or an address, search says whose prices these are", async () => {
+  assert.match((await fakeSite({ signedIn: false }).shop.search(["товар"], options)).note!, /default store/);
+  assert.match((await fakeSite({ address: false }).shop.search(["товар"], options)).note!, /address/);
+});
+
+test("the cart keeps bags apart, admits missing prices and hides the address", async () => {
+  const cart = await fakeSite().shop.cart();
+  assert.deepEqual(cart.items.map((i) => [i.id, i.quantity, i.sum]), [["1", 1, 2.5]]);
+  assert.deepEqual(cart.bags, [{ name: "Пакет-майка (39/9,5-60,23мкм) белый", quantity: 1, sum: 0.29 }]);
+  assert.equal(cart.goodsTotal, 2.5);
+  assert.equal(cart.delivery, null);
+  assert.doesNotMatch(JSON.stringify(cart), /улица/);
+  await assert.rejects(fakeSite({ signedIn: false }).shop.cart(), LoginRequired);
+});
+
+test("orders mark in-store purchases and never show the receiver", async () => {
+  const orders = await fakeSite().shop.orders(3);
+  assert.deepEqual(orders[0], { date: "2026-11-09", kind: "in-store purchase", status: undefined, goodsTotal: undefined, products: [{ id: "2", name: "Товар 2", quantity: 2 }] });
+  assert.doesNotMatch(JSON.stringify(orders), /СЕКРЕТ/);
+});
+
+test("the address tool hides the intercom code", async () => {
+  const view = await fakeSite().shop.deliveryAddress!();
+  assert.match(JSON.stringify(view), /Минск, улица, 1, кв\. 5/);
+  assert.doesNotMatch(JSON.stringify(view), /СЕКРЕТ/);
+});
+
+test("a failed zone lookup is an error, not a quiet switch to another store", async () => {
+  const { shop } = fakeSite({ intercept: (r) => { if (r.startsWith("GET zones")) throw new Error("reset"); return undefined; } });
+  await assert.rejects(shop.search(["товар"], options), Unreachable);
+});
