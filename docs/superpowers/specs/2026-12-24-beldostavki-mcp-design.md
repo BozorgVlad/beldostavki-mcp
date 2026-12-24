@@ -274,6 +274,17 @@ Checked on the live site later on 24 December, reads only: search, sorting by ra
 
 Cart writes were checked too, through the old server and with the user's consent: bananas (`division` 1.2) sent as 1.2 kg were stored as 1.2, the total grew by 1.2 × 4.99, and quantity 0 removed them. The other lines did not change. Several packs and quantities that are not a multiple of `division` were not tried.
 
+## Live check of writing through this server
+
+Done later on 24 December in all three stores, with the user's consent: one piece (salt) and two packs of a product sold by weight (bananas) were added, the same call was repeated, then both were removed.
+
+- Every amount and sum was as asked. Two packs were 2.4 kg in Edostavka, 2.2 kg in Gippo and 2 packs of up to 1.2 kg in Green.
+- The repeated call took 0.4 to 1.1 seconds instead of 2.1 to 5.2, because it wrote nothing.
+- Afterwards each cart had the same lines, amounts and total as before. In Green these were 18 products, one more that is out of stock, and the bags.
+- Gippo added a bag by itself and took it away again. It was listed apart from the products.
+
+Not tried live: switching the address, amounts above the limit, a login through this server.
+
 ## Code
 
 A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextprotocol/server` and `zod`).
