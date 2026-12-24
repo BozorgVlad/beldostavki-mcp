@@ -1,6 +1,4 @@
-import type { StoreName } from "./stores/types.js";
-
-export const LABEL: Record<StoreName, string> = { edostavka: "Edostavka", gippo: "Gippo", green: "Green" };
+import { LABEL, type StoreName } from "./stores/types.js";
 
 export type Status = "failed" | "login_required" | "not_attempted";
 
@@ -64,7 +62,10 @@ export class WindowClosed extends ShopError {
   }
 }
 
-export function failure(e: unknown): { status: Status; reason: string; siteMessage?: string | undefined } {
+/** What the model gets instead of a result. */
+export interface Failure { status: Status; reason: string; siteMessage?: string }
+
+export function failure(e: unknown): Failure {
   if (e instanceof ShopError) return { status: e.status, reason: e.message, siteMessage: e.siteMessage };
   console.error(e);
   return { status: "failed", reason: "Internal error of beldostavki-mcp, see its log." };

@@ -5,7 +5,7 @@ import { EDOSTAVKA_SITE as SITE, EdostavkaApi } from "../stores/edostavka-api.js
 import { openBrowser } from "./browser.js";
 import { Edostavka, type AccountState } from "../stores/edostavka.js";
 import { Blocked, LoginRequired, ShopError, WindowClosed } from "../errors.js";
-import { readPause } from "../pause.js";
+import { readPause } from "../stores/edostavka-pause.js";
 import { sessions } from "../session.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60_000;

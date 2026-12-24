@@ -1,7 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { clean, day, eachOrder, eachQuery, list, number, round2, round3 } from "./shared.js";
+import { clean, day, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -37,8 +37,12 @@ const SORTS: Record<Sort, number> = { expensive: 1, cheap: 2, rating: 3, popular
 /** `soldByWeight` is false even for potatoes, so the measure decides. */
 const byWeight = (p: RawProduct) => p.quantityInfo?.measure === "кг";
 /** Site units (pieces or kilograms) to ours (pieces or packs). Unknown without a pack size. 18.2 / 2.6 is not exact in floating point. */
-const toQuantity = (p: RawProduct, amount: number | null | undefined) =>
-  amount == null ? undefined : !byWeight(p) ? amount : p.quantityInfo?.division ? round3(amount / p.quantityInfo.division) : undefined;
+function toQuantity(p: RawProduct, amount: number | null | undefined): number | undefined {
+  if (amount == null) return undefined;
+  if (!byWeight(p)) return amount;
+  const pack = p.quantityInfo?.division;
+  return pack ? round3(amount / pack) : undefined;
+}
 
 /** "Сыр Классический, 45%, " and "200 г" come apart: the site joins them on its pages. */
 function nameOf(p: RawProduct): string {
@@ -100,8 +104,6 @@ function reviewsView({ ratings = {}, reviews = [] }: RawReviews = {}) {
 const GUEST = "Not signed in: prices and stock are those of the default location.";
 
 export class Edostavka implements Store {
-  readonly name = "edostavka";
-
   constructor(private readonly api = new EdostavkaApi()) {}
 
   isId(id: string) {
@@ -156,14 +158,7 @@ export class Edostavka implements Store {
   }
 
   async product(id: string, signal?: AbortSignal) {
-    let answer: { product?: RawProduct; review?: RawReviews };
-    try {
-      answer = await this.api.call("GET", `product/${id}`, { guest: true, signal });
-    } catch (e) {
-      if (e instanceof ShopError && e.http === 404) throw new ShopError("Edostavka has no such product. Take the id from search_products.", 404);
-      throw e;
-    }
-    const { product: p, review } = answer;
+    const { product: p, review } = await found("edostavka", this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, signal }));
     if (!p) throw new SiteChanged("edostavka", "no product");
     const properties = [...(p.additionalProperties ?? []).flatMap((g) => g.groupProperty ?? []), ...(p.customPropertyGroup ?? [])];
     return {
@@ -239,12 +234,7 @@ export class Edostavka implements Store {
         goodsTotal: o.totalPrice,
         products: list("edostavka", o.products, "products").map((p) => {
           const quantity = toQuantity(p, p.quantityInfo?.quantityInOrder);
-          return {
-            id: String(number("edostavka", p.productId, "productId")),
-            name: nameOf(p),
-            // The store weighs the goods, so the kilograms are not a whole number of packs.
-            quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity,
-          };
+          return { id: String(number("edostavka", p.productId, "productId")), name: nameOf(p), quantity: byWeight(p) ? wholePacks(quantity) : quantity };
         }),
       };
     });

@@ -1,5 +1,8 @@
+import type { Failure } from "../errors.js";
+
 export const STORES = ["edostavka", "gippo", "green"] as const;
 export type StoreName = (typeof STORES)[number];
+export const LABEL: Record<StoreName, string> = { edostavka: "Edostavka", gippo: "Gippo", green: "Green" };
 
 export const SORT_NAMES = ["relevance", "cheap", "expensive", "rating", "popular"] as const;
 export type Sort = (typeof SORT_NAMES)[number];
@@ -9,84 +12,83 @@ export interface SearchOptions { limit: number; page: number; sort: Sort }
 export interface Product {
   id: string;
   name: string;
-  brand?: string | undefined;
+  brand?: string;
   /** Without a loyalty card: per piece, or per kilogram when `byWeight`. */
-  price?: number | undefined;
-  priceWithCard?: number | undefined;
-  oldPrice?: number | undefined;
+  price?: number;
+  priceWithCard?: number;
+  oldPrice?: number;
   byWeight: boolean;
   /** Kilograms the store counts for one pack. Unknown means it cannot be ordered. */
-  packKg?: number | undefined;
+  packKg?: number;
   /** The lightest pack, when the store gives a range. */
-  packMinKg?: number | undefined;
-  packPrice?: number | undefined;
+  packMinKg?: number;
+  packPrice?: number;
   /** As the store wrote it, for example "400г". */
-  size?: string | undefined;
+  size?: string;
   /** Gross weight, only a hint when the size is unknown. */
-  grossKg?: number | undefined;
+  grossKg?: number;
   /** For example "10.03/kg". */
-  unitPrice?: string | undefined;
+  unitPrice?: string;
   /** In pieces or packs. */
-  minQuantity?: number | undefined;
-  step?: number | undefined;
-  maxQuantity?: number | undefined;
-  rating?: number | undefined;
-  ratingCount?: number | undefined;
-  adultsOnly?: true | undefined;
+  minQuantity?: number;
+  step?: number;
+  maxQuantity?: number;
+  rating?: number;
+  ratingCount?: number;
+  adultsOnly?: true;
   available: boolean;
-  url?: string | undefined;
+  url?: string;
 }
 
 export interface CartLine {
   id: string;
   name: string;
   /** In pieces or packs. Unknown when the pack size or, for goods set aside, the quantity is not given. */
-  quantity?: number | undefined;
-  sum?: number | undefined;
+  quantity?: number;
+  sum?: number;
   /** The store weighs the goods, so the sum may change. */
-  approx?: true | undefined;
-  size?: string | undefined;
-  unitPrice?: string | undefined;
-  available?: false | undefined;
+  approx?: true;
+  size?: string;
+  unitPrice?: string;
+  available?: false;
 }
 export interface Cart {
   items: CartLine[];
   /** Goods the store ran out of. They are not in the total. */
-  unavailable?: CartLine[] | undefined;
-  bags?: { name: string; quantity: number; sum?: number | undefined }[] | undefined;
+  unavailable?: CartLine[];
+  bags?: { name: string; quantity: number; sum?: number | undefined }[];
   /** Without bags and delivery. */
-  goodsTotal?: number | undefined;
+  goodsTotal?: number;
   /** What the site itself shows, when it shows one. */
-  siteTotal?: number | undefined;
+  siteTotal?: number;
   /** Only what the store supplied; null when it supplied nothing. */
   delivery: object | null;
   cartUrl: string;
-  note?: string | undefined;
+  note?: string;
 }
 export interface Order {
-  date?: string | undefined;
-  kind?: string | undefined;
+  date?: string;
+  kind?: string;
   /** A cancelled order is not a purchase. */
-  status?: string | undefined;
-  goodsTotal?: number | undefined;
-  products?: { id: string; name: string; quantity?: number | undefined }[] | undefined;
+  status?: string;
+  goodsTotal?: number;
+  products?: { id: string; name: string; quantity?: number | undefined }[];
   /** Why this order has no products here. */
-  error?: string | undefined;
+  error?: string;
 }
 
 export type QueryResult = { query: string } & (
-  | { total?: number | undefined; correctedTo?: string | undefined; products: Product[] }
-  | { status: string; reason: string }
+  | { total?: number; correctedTo?: string; products: Product[] }
+  | Failure
 );
 export interface SearchResult {
   /** Which location the prices come from, when it is not the user's address. */
-  note?: string | undefined;
-  sortApplied?: "relevance" | undefined;
+  note?: string;
+  sortApplied?: "relevance";
   results: QueryResult[];
 }
 
 export interface Store {
-  readonly name: StoreName;
   isId(id: string): boolean;
   signedIn(signal?: AbortSignal): Promise<boolean>;
   search(queries: string[], options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
@@ -94,6 +96,4 @@ export interface Store {
   product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string | undefined }>;
   cart(signal?: AbortSignal): Promise<Cart>;
   orders(last: number, signal?: AbortSignal): Promise<Order[]>;
-  /** Edostavka has none: the user sets the address in the login window. */
-  deliveryAddress?(signal?: AbortSignal): Promise<object>;
 }

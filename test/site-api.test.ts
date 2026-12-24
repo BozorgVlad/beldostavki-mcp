@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../src/errors.js";
-import { GIPPO, GREEN, SiteApi } from "../src/stores/site-api.js";
+import { GIPPO } from "../src/stores/gippo.js";
+import { GREEN } from "../src/stores/green.js";
+import { SiteApi } from "../src/stores/site-api.js";
 
 const answer = (body: string, status = 200) => (async () => new Response(body, { status })) as unknown as typeof fetch;
 

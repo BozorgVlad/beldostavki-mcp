@@ -37,10 +37,7 @@ function fakeSite({ address = true, token = "user", pause = { until: 0 }, interv
     1: { name: "Сметана", step: 1, max: 100, unit: "шт" },
     2: { name: "Картофель", step: 2.6, max: 100, unit: "кг" },
     3: { name: "Икра", step: 1, max: 70, unit: "шт" },
-    4: { name: "Молча пропущен", step: 1, max: 0, unit: "шт" },
   };
-  const cart = new Map<number, number>();
-  const soldOut = new Set<number>();
   const seen: { method: string; path: string; cookie: string; body: any }[] = [];
   const raw = (id: number) => {
     const p = catalog[id]!;
@@ -48,15 +45,9 @@ function fakeSite({ address = true, token = "user", pause = { until: 0 }, interv
       productId: id, productName: p.name, messages: [], price: { discountedPrice: 2, basePrice: 2, measurePrice: p.unit === "кг" ? "0" : "9.2" },
       productRating: { productRating: 4, productRatingCount: 4 },
       restInformation: { isAvailable: id !== 3, deliveryCountMax: p.max },
-      quantityInfo: { quantityInBasket: cart.get(id) ?? 0, quantityInOrder: 1, startOrderFrom: p.step, division: p.step, measure: p.unit },
+      quantityInfo: { quantityInBasket: 0, quantityInOrder: 1, startOrderFrom: p.step, division: p.step, measure: p.unit },
     };
   };
-  const basket = () => ({
-    availableItems: [...cart.keys()].filter((id) => !soldOut.has(id)).map(raw),
-    unavailableItems: [...cart.keys()].filter((id) => soldOut.has(id)).map(raw),
-    basketPrice: { paymentAmount: 5 },
-  });
-
   let guests = 0;
   const session = { token };
   const fetchFn = (async (url: string, init: RequestInit) => {
@@ -83,20 +74,13 @@ function fakeSite({ address = true, token = "user", pause = { until: 0 }, interv
       const createdAt = Date.parse("2026-12-22T22:30:00Z") / 1000;
       return json({ id: 7, createdAt, totalPrice: 9, recipient: "СЕКРЕТ", products: [raw(1)] });
     }
-    if (path === "basket" && method === "POST") {
-      const p = catalog[body.productId];
-      if (!p) return json([{ message: "Данные не найдены" }], 404);
-      const quantity = Math.min(p.max, p.step * Math.max(1, Math.floor(body.quantityInBasket / p.step + 1e-9)));
-      if (address && quantity) cart.set(body.productId, quantity);
-    }
-    if (path === "basket" && method === "DELETE") for (const id of body.productIds) cart.delete(id);
-    if (path === "basket") return json(basket());
+    if (path === "basket") return json({ availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } });
     throw new Error(`unexpected ${method} ${path}`);
   }) as unknown as typeof fetch;
 
   const memory = { read: () => pause.until, save: (until: number) => void (pause.until = until) };
   const api = new EdostavkaApi(() => session.token ?? undefined, fetchFn, { pause: memory, intervalMs });
-  return { shop: new Edostavka(api), api, cart, soldOut, seen, pause, session, homeVisits: () => guests };
+  return { shop: new Edostavka(api), api, seen, pause, session, homeVisits: () => guests };
 }
 
 /** Without the check of the address, which is asked once and then cached. */

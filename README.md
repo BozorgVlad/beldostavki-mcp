@@ -23,7 +23,7 @@ Other clients start the same command: `node <path>/beldostavki-mcp/dist/src/inde
 To use only some stores, add `--stores`:
 
 ```bash
-node dist/src/index.js --stores gippo,green
+claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src/index.js" --stores gippo,green
 ```
 
 ## Tools

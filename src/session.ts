@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { LABEL, LoginRequired, ShopError } from "./errors.js";
-import type { StoreName } from "./stores/types.js";
+import { LoginRequired, ShopError } from "./errors.js";
+import { LABEL, type StoreName } from "./stores/types.js";
 
 export interface Session {
   readonly dir: string;
@@ -19,7 +19,8 @@ export const VALID: Record<StoreName, RegExp> = {
   green: /^[\w.-]+=[\w.%+/=-]+(; [\w.-]+=[\w.%+/=-]+)*$/,
 };
 
-export function createSession(store: StoreName, file: string, valid: RegExp): Session {
+export function createSession(store: StoreName, file: string): Session {
+  const valid = VALID[store];
   return {
     dir: dirname(file),
     file,
@@ -47,7 +48,7 @@ export function createSession(store: StoreName, file: string, valid: RegExp): Se
 
 /** The same files as in the three separate servers, so nobody has to sign in again. */
 export const sessions: Record<StoreName, Session> = {
-  edostavka: createSession("edostavka", join(homedir(), ".edostavka-mcp", "token"), VALID.edostavka),
-  gippo: createSession("gippo", join(homedir(), ".gippo-market-mcp", "token"), VALID.gippo),
-  green: createSession("green", join(homedir(), ".greendostavka-mcp", "session"), VALID.green),
+  edostavka: createSession("edostavka", join(homedir(), ".edostavka-mcp", "token")),
+  gippo: createSession("gippo", join(homedir(), ".gippo-market-mcp", "token")),
+  green: createSession("green", join(homedir(), ".greendostavka-mcp", "session")),
 };

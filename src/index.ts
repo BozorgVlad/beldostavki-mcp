@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
-import { failure, LABEL, ShopError } from "./errors.js";
+import { failure, ShopError } from "./errors.js";
 import { LoginAttempt } from "./login/attempt.js";
 import { loginEdostavka, removeOldProfiles } from "./login/edostavka.js";
 import { SMS_SITES, smsLogin } from "./login/sms.js";
@@ -10,7 +10,7 @@ import { parseStores } from "./stores-flag.js";
 import { Edostavka } from "./stores/edostavka.js";
 import { Gippo } from "./stores/gippo.js";
 import { Green } from "./stores/green.js";
-import { SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
+import { LABEL, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchView } from "./stores/view.js";
 
 /** Some clients give up after a minute: no request starts after this, and one request takes at most 10 seconds. */
@@ -20,13 +20,11 @@ const SIGNED_IN_MS = 15_000;
 
 /** Aborted when this process is asked to stop, so a login window does not outlive it. */
 const stopping = new AbortController();
-const edostavka = new Edostavka();
-const shops: Record<StoreName, Store> = { edostavka, gippo: new Gippo(), green: new Green() };
-const loginUrl: Partial<Record<StoreName, string>> = {};
+const shops = { edostavka: new Edostavka(), gippo: new Gippo(), green: new Green() } satisfies Record<StoreName, Store>;
 const attempts: Record<StoreName, LoginAttempt> = {
   edostavka: new LoginAttempt(() => loginEdostavka(stopping.signal)),
-  gippo: new LoginAttempt(() => smsLogin(SMS_SITES.gippo, stopping.signal, (url) => (loginUrl.gippo = url))),
-  green: new LoginAttempt(() => smsLogin(SMS_SITES.green, stopping.signal, (url) => (loginUrl.green = url))),
+  gippo: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.gippo, stopping.signal, onUrl)),
+  green: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.green, stopping.signal, onUrl)),
 };
 
 const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], ...(isError ? { isError } : {}) });
@@ -172,13 +170,13 @@ function createServer(enabled: StoreName[]) {
       askOne(async () => {
         const attempt = attempts[name];
         const done = (!attempt.active && (await shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)))) || (await attempt.wait());
-        if (!done) return { store: name, status: "waiting", url: loginUrl[name], next: "The user is still signing in. Call login again." };
-        if (name === "edostavka") edostavka.forgetSearches();
+        if (!done) return { store: name, status: "waiting", url: attempt.url, next: "The user is still signing in. Call login again." };
+        if (name === "edostavka") shops.edostavka.forgetSearches();
         return { store: name, status: "signed_in" };
       }),
   );
 
-  const withAddress = enabled.filter((s): s is "gippo" | "green" => shops[s].deliveryAddress !== undefined);
+  const withAddress = enabled.filter((s) => s !== "edostavka");
   if (withAddress.length) {
     server.registerTool(
       "get_delivery_address",
@@ -188,7 +186,7 @@ function createServer(enabled: StoreName[]) {
         inputSchema: z.object({ store: z.enum(withAddress) }),
         annotations: read,
       },
-      ({ store: name }, ctx) => askOne(async () => ({ store: name, ...(await shops[name].deliveryAddress!(inTime(ctx.mcpReq.signal))) })),
+      ({ store: name }, ctx) => askOne(async () => ({ store: name, ...(await shops[name].deliveryAddress(inTime(ctx.mcpReq.signal))) })),
     );
   }
   return server;

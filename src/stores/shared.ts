@@ -1,5 +1,5 @@
 import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import type { Order, Product, QueryResult, StoreName } from "./types.js";
+import { LABEL, type Order, type Product, type QueryResult, type StoreName } from "./types.js";
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -22,6 +22,19 @@ export function number(store: StoreName, value: unknown, name: string): number {
   if (typeof n !== "number" || !Number.isFinite(n)) throw new SiteChanged(store, `no ${name}`);
   return n;
 }
+
+/** The answer for one product, with a plain error when the store has none. */
+export async function found<T>(store: StoreName, answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (e) {
+    if (e instanceof ShopError && e.http === 404) throw new ShopError(`${LABEL[store]} has no such product. Take the id from search_products.`, 404);
+    throw e;
+  }
+}
+
+/** For past orders: the store weighed the goods, so the kilograms are not a whole number of packs. */
+export const wholePacks = (packs: number | undefined) => packs && Math.max(1, Math.round(packs));
 
 const minskDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Minsk" });
 /** From an ISO string or from seconds. */

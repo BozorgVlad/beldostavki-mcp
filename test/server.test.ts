@@ -38,8 +38,9 @@ test("--stores limits the stores and refuses unknown names", () => {
   assert.deepEqual(parseStores(["--stores", "green,gippo"]), ["gippo", "green"]);
   assert.deepEqual(parseStores(["--stores=edostavka"]), ["edostavka"]);
   assert.throws(() => parseStores(["--stores", "evroopt"]), /Unknown store "evroopt".*edostavka, gippo, green/);
-  assert.throws(() => parseStores(["--stores"]), /needs a list/);
-  assert.throws(() => parseStores(["--store", "green"]), /Unknown argument/);
+  assert.throws(() => parseStores(["--stores="]), /needs a list/);
+  assert.throws(() => parseStores(["--store", "green"]), /Unknown option '--store'/);
+  assert.throws(() => parseStores(["--stores"]), /argument missing/);
 });
 
 test("the server offers the reading tools with plain schemas", { timeout: 20_000 }, () =>

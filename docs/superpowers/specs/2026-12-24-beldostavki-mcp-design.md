@@ -264,8 +264,13 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | File | Responsibility |
 |---|---|
 | `src/index.ts` | tool definitions and startup |
+| `src/stores-flag.ts` | the `--stores` flag |
 | `src/stores/types.ts` | shared product, cart and store types |
 | `src/stores/edostavka.ts`, `gippo.ts`, `green.ts` | site requests and mapping to the shared types |
+| `src/stores/site-api.ts` | HTTP client of Gippo and Green |
+| `src/stores/edostavka-api.ts`, `edostavka-pause.ts` | HTTP client of Edostavka: guest session, pacing, cache, pause after a block |
+| `src/stores/shared.ts` | helpers that keep the three stores alike |
+| `src/stores/view.ts` | which product fields the model sees |
 | `src/compare.ts` | comparison logic, no network |
 | `src/size.ts` | size and pack parsing |
 | `src/match.ts` | barcode, brand and size rules, remembered pairs |

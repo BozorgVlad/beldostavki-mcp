@@ -5,9 +5,11 @@ import { Blocked } from "../errors.js";
 export class LoginAttempt {
   #running: Promise<unknown> | undefined;
   #failure: unknown;
+  /** The page of the running login, when it has one. */
+  url: string | undefined;
 
   constructor(
-    private readonly run: () => Promise<void>,
+    private readonly run: (onUrl: (url: string) => void) => Promise<void>,
     // Some clients give up on a tool call after 60 seconds.
     private readonly waitMs = 30_000,
   ) {}
@@ -23,9 +25,9 @@ export class LoginAttempt {
     if (failure instanceof Blocked && (failure.until ?? 0) <= Date.now()) failure = this.#failure = undefined;
     if (!failure) {
       // The promise carries the failure, so every waiting call learns about it.
-      this.#running ??= this.run()
+      this.#running ??= this.run((url) => (this.url = url))
         .then(() => undefined, (e: unknown) => (this.#failure = e))
-        .finally(() => (this.#running = undefined));
+        .finally(() => (this.#running = this.url = undefined));
       const finished = this.#running.then((error) => ({ error }));
       const result = await Promise.race([finished, sleep(this.waitMs, undefined, { ref: false })]);
       if (!result) return false;

@@ -1,7 +1,7 @@
-import { Blocked, LABEL, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
+import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
 import { sessions } from "../session.js";
 import { clean } from "./shared.js";
-import type { StoreName } from "./types.js";
+import { LABEL, type StoreName } from "./types.js";
 
 export const USER_AGENT = "grocery-mcp/0.1 (unofficial)";
 export const REQUEST_MS = 10_000;
@@ -16,22 +16,6 @@ export interface Site {
   /** The site's own words in an error answer. */
   message(data: any): unknown;
 }
-
-export const GIPPO: Site = {
-  store: "gippo",
-  base: "https://app.willesden.by/api/",
-  headers: { "X-Platform": "web" },
-  auth: (session) => ({ Authorization: `Bearer ${session}` }),
-  message: (data) => data?.message,
-};
-export const GREEN: Site = {
-  store: "green",
-  base: "https://green-dostavka.by/api/v1/",
-  headers: {},
-  auth: (session) => ({ Cookie: session }),
-  // `{"errors":[{"message":"..."}]}` or `{"errors":"..."}`.
-  message: (data) => (Array.isArray(data?.errors) ? data.errors.map((e: any) => e?.message).filter((m: unknown) => typeof m === "string").join("; ") : data?.errors),
-};
 
 export interface CallOptions {
   query?: Record<string, string | number | boolean | number[] | undefined>;

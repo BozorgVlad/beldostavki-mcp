@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GIPPO, SiteApi } from "../src/stores/site-api.js";
+import { SiteApi } from "../src/stores/site-api.js";
 import { LoginRequired, SiteChanged } from "../src/errors.js";
-import { Gippo } from "../src/stores/gippo.js";
+import { GIPPO, Gippo } from "../src/stores/gippo.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -39,22 +39,22 @@ function fakeSite({ signedIn = true, market = true, address = true, cart = { a: 
     gone: product("gone", null, { breadcrumbs: [], properties: { grossWeight: { value: 0.52 } } }),
     bag: product("bag", { price: 0.5, max_qty: 9 }, { is_package: true }),
   };
-  const state = { cart: { ...cart }, setAside: [...setAside], marketId: 22 };
-  const seen: { request: string; query: URLSearchParams; auth?: string; body: any }[] = [];
+  const marketId = 22;
+  const seen: { request: string; query: URLSearchParams; auth?: string }[] = [];
   // Prices exist only for the store that was asked for.
   const inStore = (id: string, marketId: number) => {
     const { offer, ...p } = catalog[id];
     return { ...p, markets: offer ? [{ id: marketId, proposal: offer }] : [] };
   };
   const basket = () => {
-    const products = Object.entries(state.cart).map(([id, qty]) => ({ ...inStore(id, state.marketId), basket: { qty, total_price: Math.round(qty * (catalog[id].offer?.price ?? 0) * 100) / 100 } }));
+    const products = Object.entries(cart).map(([id, qty]) => ({ ...inStore(id, marketId), basket: { qty, total_price: Math.round(qty * (catalog[id].offer?.price ?? 0) * 100) / 100 } }));
     return {
       data: {
-        market: market ? { id: state.marketId, title: "ГИППО Горецкого", address: "ул. Горецкого, 2" } : null,
+        market: market ? { id: marketId, title: "ГИППО Горецкого", address: "ул. Горецкого, 2" } : null,
         address: market && address ? { id: "home", formatted: "Минск, улица, 1", flat: "5", code: "СЕКРЕТ", phone_number: "СЕКРЕТ" } : null,
         products,
-        unavailable_products: state.setAside.map((id) => inStore(id, state.marketId)),
-        products_total: 10, total_discount: 0, delivery_cost: 5, package_cost: state.cart.bag ? 0.5 : 0, gross_weight: 2, total: 15,
+        unavailable_products: setAside.map((id) => inStore(id, marketId)),
+        products_total: 10, delivery_cost: 5, package_cost: cart.bag ? 0.5 : 0, total: 15,
       },
       current_free_delivery_min_total: 60,
     };
@@ -65,47 +65,30 @@ function fakeSite({ signedIn = true, market = true, address = true, cart = { a: 
     const path = u.pathname.replace("/api/", "");
     const request = `${init.method} ${path}`;
     const auth = (init.headers as Record<string, string>).Authorization;
-    const body = init.body ? JSON.parse(init.body as string) : undefined;
-    seen.push({ request, query: u.searchParams, ...(auth ? { auth } : {}), body });
+    seen.push({ request, query: u.searchParams, ...(auth ? { auth } : {}) });
     if (!path.startsWith("guest/") && auth !== "Bearer good") return json({ message: "Unauthenticated." }, 401);
     const replaced = intercept?.(request);
     if (replaced) return replaced;
-    const marketId = Number(u.searchParams.get("market_id"));
+    const asked = Number(u.searchParams.get("market_id"));
     switch (request) {
       case "GET guest/initial-data": return json({ market_id: 73 });
       case "GET guest/markets/73": return json({ id: 73, title: "ГИППО  Рокоссовского", address: "пр-т Рокоссовского, 2" });
-      case "GET guest/shop/products": return json({ data: ["banana", "card", "sale", "gone"].map((id) => inStore(id, marketId)), meta: { total: 9 } });
+      case "GET guest/shop/products": return json({ data: ["banana", "card", "sale", "gone"].map((id) => inStore(id, asked)), meta: { total: 9 } });
       case "GET shop/basket": return json(basket());
-      case "POST shop/basket/products":
-        state.cart[body.id] = Number(catalog[body.id].pass_scales_step) || 1;
-        return json(basket());
       case "GET addresses":
         return json([{ id: "home", formatted: "Минск, улица, 1", flat: "5", code: "СЕКРЕТ", entrance: "СЕКРЕТ", phone_number: "СЕКРЕТ", addressee: "СЕКРЕТ", market_id: "22" }, { id: "work", locality: "Минск", street: "другая", house: "3", market_id: 25 }, { id: "bad", formatted: "Минск", market_id: null }]);
-      case "PATCH shop/v2/basket":
-        state.marketId = body.market_id;
-        return json(basket());
       case "GET shop/v2/orders": return json({ data: [{ id: "o1", is_delivery: true }, { id: "o2", is_delivery: false }] });
       case "GET shop/orders/o1":
         return json({ id: "o1", number: "77", status: "ready", created_at: "2026-11-08T22:30:00Z", basket: { address: { phone_number: "СЕКРЕТ" }, products_total: 12, products: [
           { ...inStore("banana", 22), basket: { qty: 2.13 } }, { ...inStore("a", 22), basket: { qty: 3 } }, { ...inStore("bag", 22), basket: { qty: 1 } }] } });
     }
-    const [, method, id] = /^(GET|POST|DELETE) .*\/([^/]+)$/.exec(request) ?? [];
-    if (path.startsWith("guest/shop/products/") && id && catalog[id]) return json(inStore(id, marketId));
-    if (path.startsWith("shop/basket/products/") && id) {
-      if (method === "DELETE") delete state.cart[id];
-      else if (!(id in state.cart)) return json({ message: "Нет в корзине" }, 404);
-      else state.cart[id] = body.qty;
-      return json(basket());
-    }
-    if (path.startsWith("shop/basket/unavailable-products/")) {
-      state.setAside = state.setAside.filter((x) => x !== id);
-      return json(basket());
-    }
+    const id = path.split("/").at(-1)!;
+    if (path.startsWith("guest/shop/products/") && catalog[id]) return json(inStore(id, asked));
     return json({ message: "No query results for model" }, 404);
   }) as unknown as typeof fetch;
 
   const shop = new Gippo(new SiteApi(GIPPO, () => (signedIn ? "good" : undefined), fetchFn));
-  return { shop, seen, state, writes: () => seen.filter((s) => !s.request.startsWith("GET")).map((s) => s.request) };
+  return { shop, seen };
 }
 
 const options = { limit: 5, page: 1, sort: "relevance" as const };
@@ -158,10 +141,10 @@ test("orders keep products only, in packs, without bags and contacts", async () 
 });
 
 test("the address tool shows saved addresses without private details", async () => {
-  const view = await fakeSite().shop.deliveryAddress!();
+  const view = await fakeSite().shop.deliveryAddress();
   assert.match(JSON.stringify(view), /Минск, улица, 1, кв\. 5/);
   assert.doesNotMatch(JSON.stringify(view), /СЕКРЕТ/);
-  await assert.rejects(fakeSite({ signedIn: false }).shop.deliveryAddress!(), LoginRequired);
+  await assert.rejects(fakeSite({ signedIn: false }).shop.deliveryAddress(), LoginRequired);
 });
 
 test("a changed answer is an error, not an empty cart", async () => {
@@ -200,7 +183,7 @@ test("a missing quantity is an error for goods in the cart and unknown for goods
 
 test("control characters never leave an address", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET addresses" ? json([{ id: "x", formatted: "Минск\u001b[31m", market_id: 1 }]) : undefined) });
-  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
+  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress()), /\\u001b/);
 });
 
 test("an empty order or one without product ids is a broken order", async () => {

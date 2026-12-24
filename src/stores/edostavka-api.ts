@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { PAUSE_MS, readPause, savePause } from "../pause.js";
+import { PAUSE_MS, readPause, savePause } from "./edostavka-pause.js";
 import { sessions } from "../session.js";
 import { clean } from "./shared.js";
 import { REQUEST_MS, USER_AGENT } from "./site-api.js";

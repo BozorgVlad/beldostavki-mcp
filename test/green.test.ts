@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GREEN, SiteApi } from "../src/stores/site-api.js";
+import { SiteApi } from "../src/stores/site-api.js";
 import { LoginRequired, SiteChanged, Unreachable } from "../src/errors.js";
-import { Green } from "../src/stores/green.js";
+import { GREEN, Green } from "../src/stores/green.js";
 import { searchView } from "../src/stores/view.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -23,23 +23,19 @@ interface Options {
   signedIn?: boolean;
   zoneStore?: number | null;
   user?: object;
-  cartStatus?: string;
   /** Return a response, or throw, to replace the normal answer. `site.cart` may be changed meanwhile. */
   intercept?: (request: string, site: { cart: { productId: number; quantity: number }[] }, body: any) => Response | undefined;
 }
-function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, cartStatus = "new", intercept }: Options = {}) {
+function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, intercept }: Options = {}) {
   const catalog: Record<number, any> = {
     1: product(1),
     2: product(2, { unit: "weight", weightStep: 900, storeProduct: { price: 899, priceWithSale: 899, isActive: true } }),
-    3: product(3, { limitInOrder: 5 }),
-    // The site gives the limit of weighed goods in grams: 3 packs.
-    5: product(5, { unit: "weight", weightStep: 1500, limitInOrder: 4500 }),
     6: product(6, { storeProduct: { price: 1839, priceWithSale: 1839, isActive: true, bonusCardDiscountPrice: 1287, bonusCardDiscountSale: 30 }, filters: [{ key: "discount" }] }),
     7: product(7, { title: undefined, storeProduct: { isActive: true } }),
     4: product(4, { storeProduct: { price: 1, priceWithSale: 1, isActive: false } }),
     99: product(99, { title: "Пакет-майка (39/9,5-60,23мкм) белый", categoriesIds: [905], storeProduct: { price: 29, priceWithSale: 29, isActive: true } }),
   };
-  // A bag the site added by itself: an update must keep it.
+  // The site adds a bag by itself.
   const site = { cart: [{ productId: 1, quantity: 1 }, { productId: 99, quantity: 1 }] };
   const seen: { method: string; path: string; query: URLSearchParams; cookie?: string; body: any }[] = [];
 
@@ -58,8 +54,6 @@ function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, 
       case "GET users/me":
         // The store saved with the address is stale: the zone decides.
         return json({ deliveryTypeId: "courier", deliveryAddressId: 7, deliveryAddress: address ? { storeId: 2, locality: "Минск", street: "улица", build: "1", lat: 53.9, lon: 27.5 } : null, ...user });
-      case "PATCH users/me":
-        return json({});
       case "GET users/me/delivery-addresses":
         return json([{ id: 7, storeId: 2, locality: "Минск", street: "улица", build: "1", apartment: "5", entrance: 2, intercom: "СЕКРЕТ", lat: 53.9, lon: 27.5 }]);
       case "GET zones/by-geo/53.9/27.5":
@@ -72,12 +66,9 @@ function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, 
       case "GET products":
         return json({ items: u.searchParams.getAll("ids[]").map(Number).filter((id) => catalog[id]).map((id) => catalog[id]) });
       case "GET carts/":
-        return json({ id: 5, status: cartStatus, cartProducts: site.cart });
+        return json({ id: 5, cartProducts: site.cart });
       case "GET carts/5/products":
         return json(site.cart.map((l) => catalog[l.productId]).filter(Boolean));
-      case "PUT carts/5/products":
-        site.cart = body.products;
-        return json({ id: 5, cartProducts: site.cart });
       case "GET orders":
         return json({
           items: [
@@ -89,7 +80,7 @@ function fakeSite({ address = true, signedIn = true, zoneStore = 21, user = {}, 
   }) as unknown as typeof fetch;
 
   const shop = new Green(new SiteApi(GREEN, () => (signedIn ? "Authorization=user" : undefined), fetchFn));
-  return { shop, seen, cart: () => site.cart, puts: () => seen.filter((s) => s.method === "PUT").length };
+  return { shop, seen };
 }
 
 const options = { limit: 5, page: 1, sort: "relevance" as const };
@@ -147,7 +138,7 @@ test("orders mark in-store purchases and never show the receiver", async () => {
 });
 
 test("the address tool hides the intercom code", async () => {
-  const view = await fakeSite().shop.deliveryAddress!();
+  const view = await fakeSite().shop.deliveryAddress();
   assert.match(JSON.stringify(view), /Минск, улица, 1, кв\. 5/);
   assert.doesNotMatch(JSON.stringify(view), /СЕКРЕТ/);
 });
@@ -176,7 +167,7 @@ test("a card gives the limit in packs, and a missing product is said plainly", a
 
 test("pickup uses its own store, an address outside the zones keeps the saved one", async () => {
   const pickup = fakeSite({ user: { deliveryTypeId: "take_away", pickUpStoreId: 21 }, zoneStore: 2 });
-  const view = await pickup.shop.deliveryAddress!();
+  const view = await pickup.shop.deliveryAddress();
   assert.deepEqual([view.type, view.active, view.branch], ["pickup", null, "пр. Партизанский 182"]);
   await pickup.shop.search(["товар"], options);
   assert.equal(pickup.seen.find((s) => s.path === "products")!.query.get("storeId"), "21");
@@ -188,7 +179,7 @@ test("pickup uses its own store, an address outside the zones keeps the saved on
 
 test("an active address missing from the saved list still has its id", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([]) : undefined) });
-  assert.equal((await shop.deliveryAddress!()).active!.id, "7");
+  assert.equal((await shop.deliveryAddress()).active!.id, "7");
 });
 
 test("a pack range is said once", async () => {
@@ -221,7 +212,7 @@ test("one broken order keeps the others, bags are left out", async () => {
 
 test("control characters never leave an address", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET users/me/delivery-addresses" ? json([{ id: 7, locality: "Минск\u001b[31m" }]) : undefined) });
-  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress!()), /\\u001b/);
+  assert.doesNotMatch(JSON.stringify(await shop.deliveryAddress()), /\\u001b/);
 });
 
 test("ids and quantities are checked, not passed on as they are", async () => {

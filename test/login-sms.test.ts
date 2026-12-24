@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { ShopError, Unreachable } from "../src/errors.js";
-import { phoneDigits, resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+import { resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+import { phoneDigits } from "../src/login/sms-page.js";
 
 // The login timer never keeps the process alive by itself; here nothing else does.
 const keepAlive = setInterval(() => {}, 1_000);

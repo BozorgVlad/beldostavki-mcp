@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { LoginRequired } from "../src/errors.js";
-import { PAUSE_MS, readPause, savePause } from "../src/pause.js";
+import { PAUSE_MS, readPause, savePause } from "../src/stores/edostavka-pause.js";
 import { createSession, sessions, VALID } from "../src/session.js";
 
 const inFolder = (work: (dir: string) => void) => {
@@ -23,7 +23,7 @@ test("logins of the old servers are reused", () => {
 });
 
 test("a login file is replaced whole, and a damaged one asks to sign in", () => inFolder((dir) => {
-  const session = createSession("gippo", join(dir, "sub", "token"), VALID.gippo);
+  const session = createSession("gippo", join(dir, "sub", "token"));
   assert.equal(session.read(), undefined);
   session.save("1|abc");
   session.save("2|def");

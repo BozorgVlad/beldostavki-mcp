@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { sessions } from "./session.js";
+import { sessions } from "../session.js";
 
 /** How long the site is left alone after it blocked us. */
 export const PAUSE_MS = 60 * 60_000;

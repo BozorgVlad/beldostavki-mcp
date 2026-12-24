@@ -1,9 +1,17 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, eachOrder, eachQuery, list, number, round2, round3 } from "./shared.js";
-import { GIPPO, SiteApi } from "./site-api.js";
+import { clean, day, eachOrder, eachQuery, found, list, number, round2, round3, wholePacks } from "./shared.js";
+import { type Site, SiteApi } from "./site-api.js";
 import type { Cart, Order, Product, SearchOptions, SearchResult, Store } from "./types.js";
 import { cartLine } from "./view.js";
+
+export const GIPPO: Site = {
+  store: "gippo",
+  base: "https://app.willesden.by/api/",
+  headers: { "X-Platform": "web" },
+  auth: (session) => ({ Authorization: `Bearer ${session}` }),
+  message: (data) => data?.message,
+};
 
 const SITE = "https://gippo-market.by";
 const CART_URL = `${SITE}/basket`;
@@ -83,7 +91,14 @@ function idOf(p: RawProduct): string {
   return p.id;
 }
 
-function toProduct(p: RawProduct, marketId: number): Product {
+/** The site's own unit price. */
+function siteUnitPrice(offer: Proposal | undefined): string | undefined {
+  const per = offer?.price_per_unit;
+  const unit = per && UNITS[per.unit?.toLowerCase()];
+  return unit ? `${per.value}/${unit}` : undefined;
+}
+
+function toProduct(p: RawProduct, marketId: number | undefined): Product {
   const offer = p.markets?.find((m) => m.id === marketId)?.proposal ?? undefined;
   const weight = byWeight(p);
   const pack = packKg(p);
@@ -93,7 +108,6 @@ function toProduct(p: RawProduct, marketId: number): Product {
   const price = withCard === undefined ? offer?.price : higher;
   // The site allows 100 when it has no limit of its own.
   const max = offer ? Math.floor(round3((offer.ignore_max_qty ? 100 : (offer.max_qty ?? 100)) / (pack ?? 1))) : 0;
-  const siteUnit = offer?.price_per_unit && UNITS[offer.price_per_unit.unit?.toLowerCase()];
   return {
     id: idOf(p),
     name: nameOf(p),
@@ -106,7 +120,7 @@ function toProduct(p: RawProduct, marketId: number): Product {
     packPrice: pack && price !== undefined ? ((withCard === undefined && offer?.scale_step_price) || round2(price * pack)) : undefined,
     grossKg: weight ? undefined : Number(p.properties?.grossWeight?.value) || undefined,
     // The site's own unit price is for the card price, so it is used only when there is no card price.
-    unitPrice: weight ? undefined : siteUnit && withCard === undefined ? `${offer!.price_per_unit!.value}/${siteUnit}` : unitPrice(price, parseSize(p.title)),
+    unitPrice: weight ? undefined : (withCard === undefined && siteUnitPrice(offer)) || unitPrice(price, parseSize(p.title)),
     maxQuantity: weight && !pack ? undefined : max,
     rating: p.rate_count ? (p.rate ?? undefined) : undefined,
     ratingCount: p.rate_count || undefined,
@@ -138,7 +152,6 @@ function noteFor({ basket, chosen }: Context): string | undefined {
 }
 
 export class Gippo implements Store {
-  readonly name = "gippo";
   #defaultMarket: Promise<RawMarket> | undefined;
 
   constructor(private readonly api = new SiteApi(GIPPO)) {}
@@ -172,13 +185,7 @@ export class Gippo implements Store {
 
   async product(id: string, signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    let p: RawProduct;
-    try {
-      p = await this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: ctx.market.id }, guest: true, signal });
-    } catch (e) {
-      if (e instanceof ShopError && e.http === 404) throw new ShopError("Gippo has no such product. Take the id from search_products.", 404);
-      throw e;
-    }
+    const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: ctx.market.id }, guest: true, signal }));
     if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
     const property = (code: string, max = 300) => clean(p.properties?.[code]?.value, max);
     return {
@@ -209,27 +216,20 @@ export class Gippo implements Store {
         goodsTotal: o.basket?.products_total,
         products: list("gippo", o.basket?.products, "basket.products")
           .filter((p) => !p.is_package)
-          // The store weighs the goods, so the kilograms are not a whole number of packs.
-          .map((p) => {
-            const quantity = packs(p);
-            return { id: idOf(p), name: nameOf(p), quantity: quantity && byWeight(p) ? Math.max(1, Math.round(quantity)) : quantity };
-          }),
+          .map((p) => ({ id: idOf(p), name: nameOf(p), quantity: byWeight(p) ? wholePacks(packs(p)) : packs(p) })),
       };
     });
   }
 
   async cart(signal?: AbortSignal): Promise<Cart> {
     const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
-    const marketId = data.market?.id ?? 0;
-    const products = list("gippo", data.products, "data.products");
-    const line = (p: RawProduct) => cartLine(toProduct(p, marketId), packs(p), p.basket?.total_price);
-    for (const p of products) number("gippo", p.basket?.qty, "basket.qty");
+    const products = list("gippo", data.products, "data.products").map((p) => ({ ...p, qty: number("gippo", p.basket?.qty, "basket.qty") }));
+    const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id), packs(p), p.basket?.total_price);
+    const bags = products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
-      bags: products.some((p) => p.is_package)
-        ? products.filter((p) => p.is_package).map((p) => ({ name: nameOf(p), quantity: p.basket!.qty, sum: p.basket?.total_price }))
-        : undefined,
+      bags: bags.length ? bags : undefined,
       // The site counts the bags in.
       goodsTotal: data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0)),
       siteTotal: data.total,
