@@ -275,8 +275,12 @@ export class Gippo implements AddressStore {
 
   async put(amounts: Amount[], before: Cart, signal?: AbortSignal) {
     return each(amounts, async (a) => {
-      // As on the site: a new product is added first, then gets its amount.
-      if (!before.items.some((i) => i.id === a.id)) await this.api.call("POST", "shop/basket/products", { body: { id: a.id }, signal });
+      // As on the site: a new product is added first, then gets its amount, unless the answer shows that it has it already.
+      if (!before.items.some((i) => i.id === a.id)) {
+        const r = await this.api.call<{ data?: RawBasket }>("POST", "shop/basket/products", { body: { id: a.id }, signal });
+        const products = r?.data?.products;
+        if (Array.isArray(products) && products.some((p) => p?.id === a.id && p.basket?.qty === siteAmount(a))) return;
+      }
       await this.api.call("POST", `shop/basket/products/${a.id}`, { body: { qty: siteAmount(a) }, signal });
     });
   }

@@ -250,6 +250,16 @@ test("a new product is added first, then gets its amount in the site's units", a
   assert.deepEqual(site.writes(), ["POST shop/basket/products", "POST shop/basket/products/banana", "POST shop/basket/products/a"]);
 });
 
+test("one new pack needs one request, if the site shows that it is in the cart", async () => {
+  const site = fakeSite({ cart: {} });
+  await site.shop.put([{ id: "banana", quantity: 1, packKg: 1.1 }, { id: "few", quantity: 1 }], await site.shop.cart());
+  assert.deepEqual([site.cart, site.writes().length], [{ banana: 1.1, few: 1 }, 2]);
+  // An answer without the cart proves nothing.
+  const silent = fakeSite({ cart: {}, intercept: (r) => (r === "POST shop/basket/products" ? (silent.cart.few = 1, json({})) : undefined) });
+  await silent.shop.put([{ id: "few", quantity: 1 }], await silent.shop.cart());
+  assert.deepEqual(silent.writes(), ["POST shop/basket/products", "POST shop/basket/products/few"]);
+});
+
 test("a refused product does not stop the others, a lost answer does", async () => {
   const refused = fakeSite({ intercept: (r) => (r === "POST shop/basket/products/few" ? json({ message: "Нельзя" }, 422) : undefined) });
   const first = await refused.shop.put([{ id: "few", quantity: 3 }, { id: "banana", quantity: 1, packKg: 1.1 }], await refused.shop.cart());
