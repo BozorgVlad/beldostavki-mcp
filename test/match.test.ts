@@ -17,13 +17,26 @@ test("candidates share the brand in any alphabet, the size and the percentage", 
   assert.ok(!isCandidate(wanted, product("Майонез 50.5% 770 мл", "Maheev")));
 });
 
-test("no candidate without a brand or a size, out of stock or sold by weight", () => {
+test("no candidate of another brand, out of stock or sold by weight; an unknown size is for the agent to check", () => {
   const wanted = product("Рис Prosto, 8х62.5 г", "Prosto");
   assert.ok(isCandidate(wanted, product("Рис 500 г", "PROSTO")));
   assert.ok(!isCandidate(wanted, product("Рис 500 г")));
-  assert.ok(!isCandidate(wanted, product("Рис", "Prosto")));
+  assert.ok(isCandidate(wanted, product("Рис", "Prosto")));
   assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { available: false })));
   assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { byWeight: true })));
+});
+
+test("a brand may be only in the name, under the name of the factory, or spelled in Belarusian", () => {
+  assert.ok(isCandidate(product("Сыр плавленый Ласковое лето, 170 г", "Ласковое лето"), product("Сыр плав Ласковое Лето Слив 170г п/ст", "Савушкин")));
+  assert.ok(isCandidate(product("Хлеб Фитнес нарезанный, 250 г", "Слуцкий каравай"), product("Хлеб форм Фитнес стер нарез 250г уп", "Слуцкi Каравай")));
+  // Too short to be looked for inside a name.
+  assert.ok(!isCandidate(product("Чай Лис, 100 г", "Лис"), product("Чай листовой 100 г")));
+});
+
+test("goods without a brand are compared by their words", () => {
+  const wanted = product("Лепешка Roti замороженная, 450 г");
+  assert.ok(isCandidate(wanted, product("Лепешка Roti", "Ризык")));
+  assert.ok(!isCandidate(wanted, product("Лепешка тонкая 450 г", "Ризык")));
 });
 
 test("a short brand must be equal, a longer one may be part of the other", () => {
@@ -35,8 +48,8 @@ test("the query is the first word, the brand and the percentage", () => {
   assert.equal(queryFor(product("Сметана Брест-Литовск 20%, 380 г", "Брест-Литовск")), "Сметана Брест-Литовск 20%");
   assert.equal(queryFor(product("Coca-Cola, 1 л", "Coca-Cola")), "Coca-Cola");
   assert.equal(queryFor(product("Сыр плавленый, 200 г", "Сыробогатов")), "Сыр Сыробогатов");
-  assert.equal(queryFor(product("Сметана 20%, 380 г")), undefined);
-  assert.equal(queryFor(product("Сметана", "Брест-Литовск")), undefined);
+  assert.equal(queryFor(product("Лепешка Roti замороженная, 450 г")), "Лепешка Roti");
+  assert.equal(queryFor(product("Сметана")), "Сметана");
 });
 
 test("the candidate with the same variety comes first", () => {

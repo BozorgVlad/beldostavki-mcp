@@ -95,18 +95,19 @@ function createServer(enabled: StoreName[]) {
     {
       title: "Search products",
       description:
-        `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. No login is needed. ` +
+        `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. ` +
+        "Write only the brand and the variety, such as 'Савушкин черника' or 'сулугуни': sizes and general words push the right product down. " +
+        (enabled.length > 1 ? "To find the same goods in other stores use compare_basket instead. " : "") +
         "The answer has one table per store. price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
-        "unitPrice compares pack sizes. total is how many the store found; use limit and page for more. " +
-        "Search is loose, so check that a product is what was asked. " +
+        "total is how many the store found; use limit and page for more. Search is loose, so check that a product is what was asked. " +
         when("edostavka", "sort rating or popular works in edostavka. ") +
         (byPrice && `sort cheap and expensive works in ${byPrice}. `) +
-        "sortApplied means the store could not sort that way. Any sort ranks every loose match, so use a precise query or keep relevance and compare yourself. " +
-        "One or two ratings mean almost nothing. Tell the user when a note says the prices are not for their address.",
+        "sortApplied means the store could not sort that way. Any sort ranks every loose match. " +
+        "One or two ratings mean almost nothing. Tell the user when prices are not for their address.",
       inputSchema: z.object({
-        queries: z.array(z.string().trim().min(2).max(100)).min(1).max(20).describe("For example ['свёкла', 'сметана 20%']"),
+        queries: z.array(z.string().trim().min(2).max(100)).min(1).max(20),
         stores,
-        limit: z.number().int().min(1).max(30).default(10).describe("Products per query and store"),
+        limit: z.number().int().min(1).max(30).default(10),
         page: z.number().int().min(1).max(100).default(1),
         sort: z.enum(SORT_NAMES).default("relevance"),
       }),
@@ -143,11 +144,10 @@ function createServer(enabled: StoreName[]) {
       {
         title: "Compare a shopping list",
         description:
-          "Prices one shopping list in several stores. First find products with search_products, then pass at most one pick per store for each item, with amounts that are alike. " +
-          "match is exact only when brand, variety and size all agree; exact picks are remembered for the next time. " +
-          "For an item without a pick in a store the server looks there itself, except for weighed goods and goods without a brand or size. " +
-          "source remembered or barcode means found and counted: check its name, and if it is wrong, pass your own pick. " +
-          "candidates are not counted: pick one and call again, or leave the item out. Only an empty candidates list means that nothing similar was found. " +
+          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store from get_orders, get_cart or a search there: " +
+          "the server looks for the same goods in the other stores, except for goods sold by weight. " +
+          "source remembered or barcode means found and counted: check its name. candidates are not counted: add the right ones as picks, with amounts that are alike, and call again with find false. " +
+          "match is exact only when brand, variety and size all agree; exact picks are remembered. Only an empty candidates list means that nothing similar was found. " +
           "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
           "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
           "Totals are without bags and delivery.",
@@ -165,13 +165,14 @@ function createServer(enabled: StoreName[]) {
             .min(1)
             .max(50),
           stores,
+          find: z.boolean().default(true).describe("false only prices the picks"),
         }),
         annotations: read,
         _meta: { "anthropic/maxResultSizeChars": 300_000 },
       },
-      ({ items, stores: list }, ctx) =>
+      ({ items, stores: list, find }, ctx) =>
         askOne(
-          () => compareBasket(new Map(chosen(list).map((s) => [s, shops[s]])), items, inTime(ctx.mcpReq.signal)),
+          () => compareBasket(new Map(chosen(list).map((s) => [s, shops[s]])), items, inTime(ctx.mcpReq.signal), { find }),
           (result) => noneOk(result.stores),
         ),
     );

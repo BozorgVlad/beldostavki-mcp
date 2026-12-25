@@ -5,8 +5,8 @@ const LATIN: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s",
   т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "i", ь: "", э: "e", ю: "iu", я: "ia", і: "i", ў: "u", y: "i",
 };
-/** "Махеевъ" and "Maheev" become equal. */
-const plain = (s: string) => [...s.toLowerCase()].map((c) => LATIN[c] ?? c).join("").replace(/[^a-z0-9]/g, "");
+/** "Махеевъ" and "Maheev" become equal, and so do "Слуцкий" and "Слуцкi". */
+const plain = (s: string) => [...s.toLowerCase()].map((c) => LATIN[c] ?? c).join("").replace(/[^a-z0-9]/g, "").replace(/(.)\1+/g, "$1");
 
 /** One name may contain the other: "Савушкин" and "Савушкин продукт". */
 function sameBrand(a: string, b: string): boolean {
@@ -25,23 +25,30 @@ export function mayBeSame(a: Product, b: Product): boolean {
   return (!sizeA || !sizeB || sameSize(sizeA, sizeB)) && (percentA === undefined || percentB === undefined || percentA === percentB);
 }
 
-/** Good enough to show to the agent, not to decide: another flavour of the same brand passes too. */
-export const isCandidate = (wanted: Product, p: Product) =>
-  Boolean(p.available && !p.byWeight && wanted.brand && p.brand && sizeOf(wanted) && sizeOf(p)) && sameBrand(wanted.brand!, p.brand!) && mayBeSame(wanted, p);
+/** Some stores have the brand only in the name, or file the goods under the factory. */
+const inName = (brand: string, p: Product) => plain(brand).length > 3 && plain(p.name).includes(plain(brand));
 
-const stems = (name: string) => new Set(name.split(/[^\p{L}]+/u).filter((w) => w.length > 3).map((w) => plain(w).slice(0, 5)));
-
-/** The candidates whose names share the most words come first: the search of a store does not know what was picked elsewhere. */
-export function closest(wanted: Product, candidates: Product[]): Product[] {
-  const words = stems(wanted.name);
-  const shared = (p: Product) => [...stems(p.name)].filter((w) => words.has(w)).length;
-  return candidates.toSorted((a, b) => shared(b) - shared(a));
+const stems = (p: Product) => new Set(`${p.brand ?? ""} ${p.name}`.split(/[^\p{L}]+/u).filter((w) => w.length > 3).map((w) => plain(w).slice(0, 5)));
+function sharedWords(a: Product, b: Product): number {
+  const words = stems(a);
+  return [...stems(b)].filter((w) => words.has(w)).length;
 }
 
-/** What to type into the search of another store. Nothing without a brand and a size, because no result could be a candidate. */
-export function queryFor(p: Product): string | undefined {
-  if (!p.brand || !sizeOf(p)) return undefined;
+/** Good enough to show to the agent, not to decide: another flavour of the same brand passes too. */
+export function isCandidate(wanted: Product, p: Product): boolean {
+  if (!p.available || p.byWeight || !mayBeSame(wanted, p)) return false;
+  // Goods without a brand have only their words.
+  if (!wanted.brand) return sharedWords(wanted, p) > 1;
+  return (p.brand !== undefined && sameBrand(wanted.brand, p.brand)) || inName(wanted.brand, p);
+}
+
+/** The candidates that share the most words come first: the search of a store does not know what was picked elsewhere. */
+export const closest = (wanted: Product, candidates: Product[]): Product[] => candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a));
+
+/** What to type into the search of another store: the first word, the brand and the percentage, or the first two words. */
+export function queryFor(p: Product): string {
+  const [first = "", second = ""] = p.name.split(/[\s,]+/);
+  if (!p.brand) return `${first} ${second}`.trim();
   const percent = parsePercent(p.name);
-  const word = p.name.split(/[\s,]+/)[0]!;
-  return [plain(p.brand.split(" ")[0]!) === plain(word) ? "" : word, p.brand, percent === undefined ? "" : `${percent}%`].filter(Boolean).join(" ").slice(0, 100);
+  return [plain(p.brand.split(" ")[0]!) === plain(first) ? "" : first, p.brand, percent === undefined ? "" : `${percent}%`].filter(Boolean).join(" ").slice(0, 100);
 }

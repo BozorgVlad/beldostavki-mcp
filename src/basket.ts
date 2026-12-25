@@ -105,7 +105,7 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
       // Weighed goods have no brand, and their packs differ: the agent picks them.
       const references = read.filter((r) => !r.product.byWeight).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
       const want = { item: name, references };
-      const why = !read.length ? "the picked product could not be read" : !references.length ? "goods sold by weight need your own pick" : "the brand or the size of the picked product is unknown";
+      const why = read.length ? "goods sold by weight need your own pick" : "the picked product could not be read";
       answers.set(want, { reason: `Not looked for: ${why}.` });
       return want;
     });
@@ -144,11 +144,9 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
   }
 
   const searches = wanted.flatMap((want) => {
-    const [first] = want.references.flatMap(({ product }) => {
-      const query = queryFor(product);
-      return query ? [{ want, product, query }] : [];
-    });
-    return first ? [first] : [];
+    // One with a brand says more, and the exact picks come first.
+    const reference = want.references.find((r) => r.product.brand) ?? want.references[0];
+    return reference ? [{ want, product: reference.product, query: queryFor(reference.product) }] : [];
   });
   if (searches.length) {
     const options = { limit: LOOK_THROUGH, page: 1, sort: "relevance" } as const;
@@ -199,10 +197,10 @@ function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
 
 const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
-interface Options { memory?: Memory; pricingMs?: number }
+interface Options { memory?: Memory; pricingMs?: number; find?: boolean }
 
 /** Numbers only: which store is better is for the agent and the user to say. */
-export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, { memory = createMemory(), pricingMs = PRICING_MS }: Options = {}) {
+export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, { memory = createMemory(), pricingMs = PRICING_MS, find = true }: Options = {}) {
   check(shops, items);
   const known = new Map<StorePick, Product>();
   const answers = await Promise.all(
@@ -216,7 +214,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
   const remembered = memory.read();
-  await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal)));
+  if (find) await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal)));
   memory.add(confirmed(items, known));
 
   const names = items.map((i) => i.name);

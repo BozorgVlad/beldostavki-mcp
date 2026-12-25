@@ -53,9 +53,9 @@ function fakeMemory(known: Same[] = []) {
 const pick = (store: StoreName, id: string, match: Match = "exact", quantity = 1): StorePick => ({ store, id, quantity, match });
 const item = (name: string, ...picks: StorePick[]): Item => ({ name, picks });
 
-async function compare(stores: Partial<Record<StoreName, { shop: Store }>>, items: Item[], memory: Memory = fakeMemory().memory, pricingMs?: number): Promise<any> {
+async function compare(stores: Partial<Record<StoreName, { shop: Store }>>, items: Item[], memory: Memory = fakeMemory().memory, options: { pricingMs?: number; find?: boolean } = {}): Promise<any> {
   const shops = new Map(Object.entries(stores).map(([name, { shop }]) => [name as StoreName, shop]));
-  return JSON.parse(JSON.stringify(await compareBasket(shops, items, new AbortController().signal, { memory, pricingMs })));
+  return JSON.parse(JSON.stringify(await compareBasket(shops, items, new AbortController().signal, { memory, ...options })));
 }
 
 test("each store gets its lines, totals and delivery terms", async () => {
@@ -126,15 +126,28 @@ test("candidates are shown but never counted", async () => {
   assert.deepEqual([stores.edostavka.goodsTotal, stores.edostavka.lines, common], [undefined, [], undefined]);
 });
 
-test("weighed goods and goods without a brand are not looked up", async () => {
-  const green = fakeStore();
-  const gippo = fakeStore({ goods: [product("a", 5, { ...cream, byWeight: true, packKg: 1 }), product("b", 5)] });
+test("weighed goods are not looked up, goods without a brand by their first words", async () => {
+  const green = fakeStore({ found: [product("1", 6, { name: "Лепешка Roti, 450 г" }), product("2", 6, { name: "Лепешка тонкая, 450 г" })] });
+  const gippo = fakeStore({ goods: [product("a", 5, { ...cream, byWeight: true, packKg: 1 }), product("b", 5, { name: "Лепешка Roti замороженная" })] });
   const { stores } = await compare({ gippo, green }, [item("бананы", pick("gippo", "a")), item("хлеб", pick("gippo", "b"))], fakeMemory([{ gippo: "a", green: "1" }]).memory);
-  assert.deepEqual(stores.green.notPicked, [
-    { item: "бананы", reason: "Not looked for: goods sold by weight need your own pick." },
-    { item: "хлеб", reason: "Not looked for: the brand or the size of the picked product is unknown." },
-  ]);
-  assert.deepEqual(green.asked, ["products", "delivery"]);
+  assert.deepEqual(stores.green.notPicked[0], { item: "бананы", reason: "Not looked for: goods sold by weight need your own pick." });
+  assert.deepEqual(stores.green.notPicked[1].candidates.map((c: any) => c.id), ["1"]);
+  assert.deepEqual(green.asked, ["products", "delivery", "search Лепешка Roti"]);
+});
+
+test("a pick with a brand leads the search, even when a better match has none", async () => {
+  const green = fakeStore();
+  const gippo = fakeStore({ goods: [product("a", 2, { name: "Сметана домашняя" })] });
+  await compare({ edostavka: fakeStore({ goods: [product("7", 2, cream)] }), gippo, green }, [item("сметана", pick("gippo", "a"), pick("edostavka", "7", "similar"))]);
+  assert.equal(green.asked.at(-1), "search Сметана Брест-Литовск 20%");
+});
+
+test("a second call can price the picks alone", async () => {
+  const green = fakeStore({ goods: [product("1", 3)], found: [product("2", 3, cream)] });
+  const items = [item("сметана", pick("gippo", "a")), item("молоко", pick("green", "1"))];
+  const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, items, undefined, { find: false });
+  assert.deepEqual([stores.green.goodsTotal, stores.green.notPicked], [3, undefined]);
+  assert.deepEqual(green.asked, ["products 1", "delivery"]);
 });
 
 test("when the time ends, prices stay and the items that were not looked up say so", async () => {
@@ -172,12 +185,12 @@ test("a missing item says whether it was looked for", async () => {
   const items = [item("сыр", pick("edostavka", "broken")), item("сметана", pick("edostavka", "7"))];
   const { stores } = await compare({ edostavka: fakeStore({ goods: [product("7", 2, cream)] }), gippo: fakeStore() }, items);
   assert.deepEqual(stores.gippo.notPicked, [{ item: "сыр", reason: "Not looked for: the picked product could not be read." }, { item: "сметана", candidates: [] }]);
-  // One search failed, and a lookup failed where no search is possible.
-  const green = fakeStore({ fail: { products: undefined, byBarcode: new ShopError("oops") }, byBarcode: {} });
+  // A failed look by barcode is followed by a search, whose own failure is told.
+  const green = fakeStore({ fail: { byBarcode: new ShopError("oops") }, byBarcode: {} });
   green.shop.search = async (queries) => ({ results: queries.map((query) => ({ query, status: "failed", reason: "HTTP 500" })) });
   const gippo = fakeStore({ goods: [product("a", 2, cream), product("b", 2, { barcodes: ["222"] })] });
   const failed = await compare({ gippo, green }, [item("сметана", pick("gippo", "a")), item("хлеб", pick("gippo", "b"))]);
-  assert.deepEqual(failed.stores.green.notPicked, [{ item: "сметана", status: "failed", reason: "HTTP 500" }, { item: "хлеб", status: "failed", reason: "oops" }]);
+  assert.deepEqual(failed.stores.green.notPicked, [{ item: "сметана", status: "failed", reason: "HTTP 500" }, { item: "хлеб", status: "failed", reason: "HTTP 500" }]);
 });
 
 test("a store that blocks us gets no more requests and tells the reason once", async () => {
@@ -197,14 +210,14 @@ test("a slow store leaves the others time to look for what is missing", async ()
   const green = fakeStore({ found: [product("1", 3, cream)] });
   // The timer of a signal does not keep the process alive.
   const alive = setTimeout(() => {}, 5_000);
-  const { stores } = await compare({ edostavka: slow, gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, [item("сметана", pick("edostavka", "7")), item("сметана 2", pick("gippo", "a"))], undefined, 20);
+  const { stores } = await compare({ edostavka: slow, gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, [item("сметана", pick("edostavka", "7")), item("сметана 2", pick("gippo", "a"))], undefined, { pricingMs: 20 });
   clearTimeout(alive);
   assert.equal(stores.edostavka.status, "not_attempted");
   assert.equal(stores.green.notPicked[1].candidates.length, 1);
 });
 
 test("a bug in one lookup does not take the prices away", async () => {
-  const green = fakeStore({ goods: [product("2", 4)], byBarcode: {}, fail: { byBarcode: new TypeError("bug") } });
+  const green = fakeStore({ goods: [product("2", 4)], byBarcode: {}, fail: { byBarcode: new TypeError("bug"), search: new TypeError("bug") } });
   const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2, { barcodes: ["111"] })] }), green }, [item("молоко", pick("gippo", "a")), item("сыр", pick("green", "2"))]);
   assert.deepEqual([stores.gippo.goodsTotal, stores.green.goodsTotal], [2, 4]);
   assert.match(stores.green.notPicked[0].reason, /Internal error/);
