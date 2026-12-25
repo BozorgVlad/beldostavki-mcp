@@ -206,3 +206,32 @@ test("one store with everything is compared only with a cheaper one that lacks s
   // Cheaper only because the bag is not in it.
   assert.equal(plan(91).singleStore, undefined);
 });
+
+test("goods move between stores when that saves more on the delivery", () => {
+  const plan = (offers: Record<string, Record<string, number>>, terms: Record<string, Delivery>) => {
+    const items = [...new Set(Object.values(offers).flatMap((o) => Object.keys(o)))];
+    const choices: Choices = new Map(Object.entries(offers).map(([store, o]) => [store as "gippo", Object.entries(o).map(([name, price]) => choice(name, piece(price)))]));
+    return split(items, choices, new Map(Object.entries(terms)) as Terms);
+  };
+  const [gippo, green] = [{ price: 5, freeFrom: 60 }, { price: 4.99, freeFrom: 55 }];
+  // Up to the minimum order, with an express delivery and without one.
+  const goods = { edostavka: { a: 75, b: 5.1 }, green: { b: 5, c: 60 } };
+  assert.equal(plan(goods, { edostavka: { price: 0, minOrder: [79], express: { price: 11.99, minOrder: [0] } }, green }).withDelivery, 140.1);
+  assert.equal(plan(goods, { edostavka: { price: 0, minOrder: [79] }, green }).withDelivery, 140.1);
+  // Up to a free delivery, though b costs the same in both.
+  assert.equal(plan({ gippo: { a: 70, b: 5 }, green: { b: 5, c: 52 } }, { gippo, green }).withDelivery, 127);
+  // Several at once, and none that is not needed.
+  const several = plan({ gippo: { a: 50, b: 6.1, c: 6.2, d: 30 }, green: { b: 6, c: 6, d: 20, e: 60 } }, { gippo, green });
+  assert.deepEqual([several.withDelivery, several.stores.gippo!.items], [142.3, ["a", "b", "c"]]);
+  // Not when it costs more than the delivery.
+  assert.equal(plan({ gippo: { a: 55, b: 15 }, green: { b: 5, c: 52 } }, { gippo, green }).withDelivery, 117);
+});
+
+test("a single store tells apart what it does not have and what nobody approved", () => {
+  const choices: Choices = new Map([
+    ["gippo", [choice("meat", piece(60)), choice("milk", piece(5)), choice("eggs", piece(4)), choice("tea", piece(10), 1, { match: "substitute" })]],
+    ["green", [choice("tea", piece(12)), choice("bag", piece(1))]],
+  ]);
+  const { singleStore } = plain(split(["meat", "milk", "eggs", "tea", "bag"], choices, new Map([["gippo", { price: 5, freeFrom: 60 }], ["green", { price: 4.99, freeFrom: 55 }]])));
+  assert.deepEqual([singleStore.store, singleStore.missing, singleStore.onlySubstitute], ["gippo", ["bag"], ["tea"]]);
+});

@@ -266,10 +266,11 @@ export class Gippo implements AddressStore {
     const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id, this.ids), packs(p), p.basket?.total_price);
     const bags = products.filter((p) => p.is_package).map((p) => ({ id: idOf(p, this.ids), name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
     // The site counts the bags in.
-    const goodsTotal = data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0));
-    // What the site charges for this very cart. A heavy one may cost something at any sum, so then no level is told.
+    const total = known(data.products_total);
+    const goodsTotal = total === undefined ? undefined : round2(total - (known(data.package_cost) ?? 0));
+    // What the site charges for this very cart. A heavy one may cost something at any sum: above the level only a zero says that it is free.
     const [price, level] = [known(data.delivery_cost), known(current_free_delivery_min_total) || undefined];
-    const freeFrom = price && level && goodsTotal !== undefined && goodsTotal >= level ? undefined : level;
+    const freeFrom = price !== 0 && level && goodsTotal !== undefined && goodsTotal >= level ? undefined : level;
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,

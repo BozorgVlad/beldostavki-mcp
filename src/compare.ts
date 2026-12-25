@@ -130,8 +130,8 @@ export const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 const notExact = (list: Choice[]) => orNothing(list.filter((c) => c.match !== "exact").map((c) => c.item));
 /** Found or picked, the user has agreed to it, amount included. */
 const agreed = (c: Choice) => c.source === "approved" || Boolean(c.approved);
-/** Sums in floating point are never quite equal. */
-const differ = (a: number, b: number) => (Math.abs(a - b) > 1e-9 ? a - b : 0);
+/** In whole kopecks: nobody pays less than one. */
+const differ = (a: number, b: number) => round2(a) - round2(b);
 
 /** Every way to choose some of them, or none. */
 const groups = <T>(all: T[]): T[][] => all.reduce<T[][]>((sets, one) => [...sets, ...sets.map((set) => [...set, one])], [[]]);
@@ -164,7 +164,7 @@ export function compared(items: string[], choices: Choices, wanted: Map<string, 
 
 /**
  * The cheapest way to buy the list, delivery and minimum orders included. Card prices are left out.
- * ponytail: each item goes to the cheapest of the stores used, nothing is moved to reach a free delivery.
+ * ponytail: goods are moved to reach a free delivery or a minimum order one store at a time, which can miss a slightly cheaper way.
  */
 export function split(items: string[], choices: Choices, terms: Terms = new Map(), wanted: Map<string, Much> = new Map()) {
   const offers = items.map((item) => {
@@ -179,10 +179,9 @@ export function split(items: string[], choices: Choices, terms: Terms = new Map(
     return pool.map((o, i) => ({ ...o, price: exactCost(o.c) * ((alike && times[i]) || 1) }));
   });
   const sold = offers.filter((pool) => pool.length);
-  /** All that these stores have, each item where it is cheapest. */
-  const planFor = (stores: StoreName[]) => {
-    const taken = sold.flatMap((pool) => pool.filter((o) => stores.includes(o.store)).toSorted((a, b) => differ(a.price, b.price) || Number(a.c.match !== "exact") - Number(b.c.match !== "exact")).slice(0, 1));
-    const parts = stores.flatMap((store) => {
+  type Offer = (typeof sold)[number][number];
+  const planOf = (taken: Offer[]) => {
+    const parts = [...choices.keys()].flatMap((store) => {
       const list = taken.filter((o) => o.store === store).map((o) => o.c);
       if (!list.length) return [];
       const { goodsTotal } = totals(list);
@@ -191,14 +190,37 @@ export function split(items: string[], choices: Choices, terms: Terms = new Map(
     const refused = parts.filter(({ fee }) => fee.belowMinOrder && fee.deliveryPrice === undefined).length;
     return { taken, parts, refused, price: add(taken.map((o) => o.price)) + add(parts.map((p) => p.fee.deliveryPrice ?? 0)) };
   };
-  type Plan = ReturnType<typeof planFor>;
+  type Plan = ReturnType<typeof planOf>;
+  /** All that these stores have, each item where it is cheapest. */
+  const planFor = (stores: StoreName[]) =>
+    planOf(sold.flatMap((pool) => pool.filter((o) => stores.includes(o.store)).toSorted((a, b) => differ(a.price, b.price) || Number(a.c.match !== "exact") - Number(b.c.match !== "exact")).slice(0, 1)));
   const substitutes = (plan: Plan) => notExact(plan.taken.map((o) => o.c))?.length ?? 0;
-  const byPrice = (a: Plan, b: Plan) => a.refused - b.refused || differ(a.price, b.price) || a.parts.length - b.parts.length || substitutes(a) - substitutes(b);
+  const byPrice = (a: Plan, b: Plan) => a.refused - b.refused || differ(a.price, b.price) || a.parts.length - b.parts.length || substitutes(a) - substitutes(b) || a.price - b.price;
   const lacks = (plan: Plan) => items.filter((item) => !plan.taken.some((o) => o.c.item === item));
   const unknown = (plan: Plan) => orNothing(plan.parts.filter((p) => p.fee.deliveryPrice === undefined).map((p) => p.store));
 
+  /** The plan with enough goods moved to a store to reach this sum there, those that cost the least more first. */
+  const filled = ({ taken }: Plan, store: StoreName, level: number): Plan[] => {
+    let need = level - add(taken.filter((o) => o.store === store).map((o) => cost(o.c)));
+    const moves = taken
+      .flatMap((from, i) => sold[i]!.filter((to) => to.store === store && from.store !== store).map((to) => ({ i, to, goods: cost(to.c), extra: to.price - from.price })))
+      .sort((a, b) => a.extra / a.goods - b.extra / b.goods);
+    const used = moves.filter(({ goods }) => need > 1e-9 && ((need -= goods), true));
+    if (need > 1e-9) return [];
+    // The last one may have made some of the others needless.
+    const kept = used.toSorted((a, b) => b.extra - a.extra).filter(({ goods, extra }) => !(extra > 0 && need + goods < 1e-9 && ((need += goods), true)));
+    return [planOf(taken.map((o, i) => kept.find((m) => m.i === i)?.to ?? o))];
+  };
+  /** Moves goods between the stores while that saves more on the delivery than they cost more. */
+  const improved = (plan: Plan): Plan => {
+    const single = plan.taken.flatMap((from, i) => sold[i]!.filter((to) => to !== from).map((to) => planOf(plan.taken.with(i, to))));
+    const full = [...terms].flatMap(([store, t]) => [t?.freeFrom, t?.minOrder?.[0], t?.express?.minOrder?.[0]].flatMap((level) => (level ? filled(plan, store, level) : [])));
+    const [next] = [...single, ...full].sort(byPrice);
+    return next && byPrice(next, plan) < 0 ? improved(next) : plan;
+  };
+
   // A plan has to have all that can be bought at all, and all the stores together do.
-  const best = groups([...choices.keys()]).map(planFor).filter((p) => p.taken.length === sold.length).sort(byPrice)[0]!;
+  const best = groups([...choices.keys()]).map(planFor).filter((p) => p.taken.length === sold.length).map(improved).sort(byPrice)[0]!;
   /** Cheaper even if what it lacks cost as much as in the best plan. */
   const beatsBest = (plan: Plan) => plan.refused <= best.refused && differ(plan.price + add(best.taken.filter((o) => lacks(plan).includes(o.c.item)).map((o) => o.price)), best.price) < 0;
   const [single] = [...choices.keys()]
@@ -207,6 +229,7 @@ export function split(items: string[], choices: Choices, terms: Terms = new Map(
     .sort((a, b) => b.taken.length - a.taken.length || byPrice(a, b));
 
   const alone = single?.parts[0];
+  const has = (item: string) => choices.get(alone!.store)!.some((c) => c.item === item);
   const goodsTotal = sum(best.parts.map((p) => p.goodsTotal));
   return {
     goodsTotal,
@@ -215,6 +238,6 @@ export function split(items: string[], choices: Choices, terms: Terms = new Map(
     deliveries: best.parts.length,
     stores: Object.fromEntries(best.parts.map(({ store, list, goodsTotal, fee: { withDelivery, ...fee } }) => [store, { goodsTotal, ...fee, items: list.map((c) => c.item), substitutes: notExact(list) }])),
     missing: orNothing(lacks(best)),
-    singleStore: alone && { store: alone.store, goodsTotal: alone.goodsTotal, ...alone.fee, deliveryUnknown: unknown(single), substitutes: notExact(alone.list), missing: orNothing(lacks(single)) },
+    singleStore: alone && { store: alone.store, goodsTotal: alone.goodsTotal, ...alone.fee, deliveryUnknown: unknown(single), substitutes: notExact(alone.list), missing: orNothing(lacks(single).filter((item) => !has(item))), onlySubstitute: orNothing(lacks(single).filter(has)) },
   };
 }

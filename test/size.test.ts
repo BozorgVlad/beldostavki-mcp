@@ -65,3 +65,7 @@ test("the end of a code or a grade does not make a size unclear", () => {
   assert.deepEqual(names.map((name) => parseSize(name)?.amount), [330, 500, 100, 250, 500]);
   assert.equal(parseSize("Мука 1 500 г"), undefined);
 });
+
+test("a dash or a slash before thousands is no code", () => {
+  for (const name of ["Сахар –1 500 г", "Мука-1 500 г", "Сахар/1 500 г", "Сахар 1\u00a0500 г"]) assert.equal(parseSize(name), undefined, name);
+});

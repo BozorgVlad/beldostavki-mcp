@@ -63,7 +63,7 @@ Pairs that the agent marks as exactly the same product are kept in `~/.beldostav
 
 The agent sends the final quantity of each product: pieces, or packs for goods sold by weight. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
 
-The last twenty carts of each store, before and after changes, are kept on your computer, enough to undo about ten changes. They can be brought back while you stay signed in: ask the agent to undo a change or to bring an earlier cart back. Goods that have run out since stay as they are and do not stop the rest.
+The last twenty carts of each store, before and after changes, are kept on your computer, enough to undo about ten changes. They can be brought back while you stay signed in: ask the agent to undo a change or to bring an earlier cart back. Goods that have run out since, but are still in the cart, stay as they are and do not stop the rest.
 
 To order, sign in on the site with the same phone number as here, or you will see another cart or an empty one. The agent tells you this together with what you pay with delivery, without bags.
 

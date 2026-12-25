@@ -120,3 +120,21 @@ test("damaged preferences are read as none, and never written over", () => {
   log.mock.restore();
   assert.equal(log.mock.callCount(), all.length);
 });
+
+test("rules written by hand are neither cut nor dropped", () => {
+  const log = mock.method(console, "error", () => {});
+  const file = join(dir, "by-hand.json");
+  const many = Array.from({ length: MAX_RULES + 3 }, (_, i) => `${"x".repeat(250)} ${i}`);
+  writeFileSync(file, JSON.stringify({ rules: many }));
+  const { rules } = createPreferences(file).change((saved) => ({ ...saved, rules: editRules(saved.rules, [], [many[0]!]) }));
+  assert.deepEqual(rules, many.slice(1));
+  for (const damaged of ['{"rules":"без сахара"}', '{"rules":[{"text":"без сахара"}]}', '{"substitutes":{}}', '{"rules":["a"],}']) {
+    writeFileSync(file, damaged);
+    // The user who asks for the rules must not hear that there are none.
+    assert.throws(() => createPreferences(file).readAll(), /damaged/);
+    assert.throws(() => createPreferences(file).change((saved) => saved), /damaged/);
+    assert.equal(readFileSync(file, "utf8"), damaged);
+    createPreferences(file).read();
+  }
+  log.mock.restore();
+});

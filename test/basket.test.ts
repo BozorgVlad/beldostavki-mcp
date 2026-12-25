@@ -53,7 +53,7 @@ function fakeMemory(known: Same[] = []) {
 
 function fakePreferences(substitutes: Saved["substitutes"] = []) {
   let saved: Saved = { rules: [], substitutes };
-  const preferences: Preferences = { read: () => saved, change: (edit) => (saved = edit(saved)) };
+  const preferences: Preferences = { read: () => saved, readAll: () => saved, change: (edit) => (saved = edit(saved)) };
   return { preferences, saved: () => saved.substitutes };
 }
 
@@ -295,7 +295,7 @@ test("an approved substitute is kept, used where the same goods are missing, and
 
 test("substitutes that could not be saved are told, and the prices stay", async () => {
   const log = mock.method(console, "error", () => {});
-  const preferences: Preferences = { read: () => ({ rules: [], substitutes: [] }), change: () => { throw new ShopError("preferences.json is damaged"); } };
+  const preferences: Preferences = { ...fakePreferences().preferences, change: () => { throw new ShopError("preferences.json is damaged"); } };
   const answer = await compare({ gippo: fakeStore({ goods: [product("a", 2)] }) }, [{ ...item("сыр", pick("gippo", "a")), approved: true }], undefined, { preferences });
   log.mock.restore();
   assert.match(answer.notSaved, /could not be saved: preferences\.json is damaged/);
@@ -372,4 +372,16 @@ test("goods by weight are offered for a piece of the same brand, but neither cou
   const { memory, added } = fakeMemory();
   await compare({ gippo, green }, [item("сулугуни", pick("gippo", "a"), pick("green", "w"))], memory);
   assert.deepEqual(added, []);
+});
+
+test("a substitute picked in one store does not hide the one approved in another", async () => {
+  const { preferences } = fakePreferences([{ store: "edostavka", id: "x", take: "green", takeId: "z", times: 1 }]);
+  const stores = {
+    edostavka: fakeStore({ goods: [product("x", 10)] }),
+    gippo: fakeStore({ goods: [product("y", 9, { barcodes: ["111"] })] }),
+    green: fakeStore({ goods: [product("z", 5)], byBarcode: { 111: product("twin", 9) } }),
+  };
+  const answer = await compare(stores, [item("сыр", pick("edostavka", "x"), pick("gippo", "y", "substitute"))], undefined, { preferences });
+  assert.deepEqual(answer.stores.green.lines.map((l: any) => [l.id, l.source]), [["z", "approved"]]);
+  assert.equal(answer.split.goodsTotal, 5);
 });

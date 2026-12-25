@@ -254,6 +254,8 @@ test("the fee of a cart is what the site charges for it", async () => {
   assert.deepEqual(await fees(70.5, 7), [7, undefined, 77]);
   // Unknown is not free, and text is not added to a number.
   for (const cost of [null, "5.00", undefined]) assert.deepEqual(await fees(40.5, cost, "60"), [undefined, undefined, undefined]);
+  for (const cost of [null, undefined]) assert.deepEqual(await fees(70.5, cost), [undefined, undefined, undefined]);
+  assert.deepEqual(await fees(null, 5), [undefined, undefined, undefined]);
   assert.match(fakeSite().shop.checkout, /sign in at cartUrl with the same phone number/);
   const text = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: "5.00" }, current_free_delivery_min_total: "60", regular_delivery_cost: "5.00" }) : undefined) });
   assert.equal(await text.shop.delivery(), null);

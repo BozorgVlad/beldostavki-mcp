@@ -106,13 +106,16 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
 /** Looks for the items that have no pick in this store. */
 async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Remembered, signal: AbortSignal, search: boolean) {
   const { store, shop } = side;
+  const approvedFor = (r: Reference) => remembered.substitutes.find((s) => s.store === r.store && s.id === r.id && s.take === store);
   /** Why an item is still missing, or what is similar to it. */
   const answers = new Map<Wanted, Omit<NotPicked, "item">>();
   let wanted = items
     .filter(({ picks }) => !picks.some((p) => p.store === store))
     .map(({ name, picks }): Wanted => {
       const references = picks.flatMap((pick) => (known.has(pick) ? [{ ...pick, product: known.get(pick)! }] : [])).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
-      const want = { item: name, references };
+      // What the user agreed to instead of the wanted product goes before anything found by another substitute.
+      const exact = references.filter((r) => r.match === "exact");
+      const want = { item: name, references: exact.some((r) => approvedFor(r)) ? exact : references };
       answers.set(want, { reason: references.length ? "No pick." : "Not looked for: the picked product could not be read." });
       return want;
     });
@@ -164,7 +167,7 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
 
   // The same goods come first, so this is only for what the store does not have.
   await fromMemory("approved", (r) => {
-    const s = remembered.substitutes.find((s) => s.store === r.store && s.id === r.id && s.take === store);
+    const s = approvedFor(r);
     return s && { id: s.takeId, times: s.times };
   });
 

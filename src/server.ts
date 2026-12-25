@@ -146,7 +146,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
           "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, in a like amount, and call again with find false. " +
           "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
           "compared sums the items that stores share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may differ in amount), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
-          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way to buy all with delivery, without card prices. It takes a substitute only if approved or nothing else is sold; substitutes lists what is not exact. singleStore is the store with most of the list, and what it lacks. " +
+          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way found to buy all with delivery, without card prices. It takes a substitute only if approved or nothing else is sold; substitutes lists what is not exact. singleStore is one store alone, and what it lacks or has onlySubstitute for, which the user has not approved. " +
           "nothingSimilar only means no such brand and size: search that store before you say it has none. " +
           "For not_attempted repeat the same call, unless stopped is given. approx sums change after weighing.",
         inputSchema: z.object({
@@ -260,7 +260,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     ({ add, remove }) =>
       askOne(async () => {
         const preferences = createPreferences();
-        if (!add.length && !remove.length) return { rules: preferences.read().rules };
+        if (!add.length && !remove.length) return { rules: preferences.readAll().rules };
         return { rules: preferences.change((saved) => ({ ...saved, rules: editRules(saved.rules, add, remove) })).rules };
       }),
   );
