@@ -378,6 +378,15 @@ test("what the cart shows comes before how the request ended", async () => {
   assert.deepEqual([statuses(cut), cut.problems[0].reason], [[["few", "adjusted", 5]], "at most 5 can be ordered"]);
 });
 
+test("an amount that is in the cart but out of stock, or gone again, is no success", async () => {
+  const late = (then: (cart: Map<string, number>) => void) => ({ onPut: (_: unknown, cart: Map<string, number>) => { then(cart); throw new NotAttempted(); } });
+  const look = (line: CartLine) => (line.id === "bread" ? {} : { available: false as const });
+  assert.deepEqual(statuses(await update(fakeStore({ look, ...late((cart) => cart.set("milk", 1)) }), { milk: 5 })), [["milk", "failed", 1]]);
+  assert.deepEqual(statuses(await update(fakeStore({ cart: { milk: 2 }, ...late((cart) => cart.delete("milk")) }), { milk: 5 })), [["milk", "not_attempted", 0]]);
+  // Cut to the limit, but it ran out meanwhile.
+  assert.deepEqual(statuses(await update(fakeStore({ look }), { few: 9 })), [["few", "failed", 5]]);
+});
+
 test("a product with only a card price can be put into the cart", async () => {
   catalog.club = product("club", { price: undefined, priceWithCard: 4 });
   assert.deepEqual((await update(fakeStore(), { club: 1 })).problems, undefined);

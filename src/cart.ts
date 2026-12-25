@@ -125,23 +125,21 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
         done.push({ id, name: title, quantity, sum: line?.sum, approx: line?.approx });
         continue;
       }
-      const why = reasons.get(id);
+      // Gippo adds one piece and then sets the amount: the time may end between the two.
+      const partly = Boolean(quantity && now) && now !== had && reasons.get(id)?.status === "not_attempted";
+      const why = partly ? undefined : reasons.get(id);
       const outOfStock = isOutOfStock(after, id);
       // What the cart shows says more than how the request ended.
       const cut = limits.has(id) && now === limits.get(id) && !outOfStock;
-      // Gippo adds one piece and then sets the amount: the time may end between the two.
-      const partly = quantity > 0 && now !== had && why?.status === "not_attempted";
       problems.push({
         id,
         name: title,
         requested: quantity,
         quantity: now,
-        status: cut || partly ? "adjusted" : why && why.status !== "failed" ? why.status : now === had || outOfStock ? "failed" : "adjusted",
+        status: cut ? "adjusted" : why && why.status !== "failed" ? why.status : now === had || outOfStock ? "failed" : "adjusted",
         reason: cut
           ? `at most ${now} can be ordered`
-          : partly
-            ? "In the cart, but the call ended before its quantity was set. Repeat the same call."
-            : (why?.reason ?? (outOfStock && quantity ? "In the cart, but out of stock." : now === had ? "The store did not apply the change." : "The store changed the quantity itself: pack size or stock.")),
+          : (why?.reason ?? (outOfStock && quantity ? "In the cart, but out of stock." : partly ? "In the cart, but the call ended before its quantity was set. Repeat the same call." : now === had ? "The store did not apply the change." : "The store changed the quantity itself: pack size or stock.")),
         siteMessage: why?.siteMessage,
       });
     }

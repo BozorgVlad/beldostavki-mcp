@@ -40,7 +40,8 @@ test("every request has a time limit, and an endless answer is cut off", async (
   let sent = 0;
   const endless = (async () => new Response(new ReadableStream({ pull: (c) => { sent++; c.enqueue(new Uint8Array(1_000_000)); } }))) as unknown as typeof fetch;
   await assert.rejects(new SiteApi(GIPPO, () => "t", endless).call("GET", "self"), Unreachable);
-  assert.ok(sent < 20, String(sent));
+  await assert.rejects(new EdostavkaApi(() => "t", endless, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 }).call("GET", "basket"), Unreachable);
+  assert.ok(sent < 40, String(sent));
 });
 
 test("each kind of bad answer has its own error", async () => {

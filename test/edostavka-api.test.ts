@@ -415,6 +415,16 @@ test("goods that were out of stock are asked for again, the others are not", asy
   const available = async () => (await shop.products(["1", "3"])).products.map((o) => "value" in o && o.value.available);
   assert.deepEqual(await available(), [true, true]);
   assert.deepEqual(seen.filter((r) => r.path.startsWith("product/")).map((r) => r.path), ["product/3"]);
+  // The latest search counts, not an older one or a card from before.
+  let left = true;
+  const card = (id: number) => ({ productId: id, productName: "Икра", price: { discountedPrice: 2 }, restInformation: { isAvailable: left } });
+  const sold = fakeSite({ intercept: ({ path }) => (path === "search/full" ? json({ listing: { products: left ? [card(7)] : [card(7), card(8)] } }) : path.startsWith("product/") ? json({ product: card(Number(path.slice(8))) }) : undefined) });
+  const inStock = async (id: string) => (await sold.shop.products([id])).products.map((o) => "value" in o && o.value.available)[0];
+  await sold.shop.search(["a"], first5);
+  assert.deepEqual([await inStock("7"), await inStock("8")], [true, true]);
+  left = false;
+  await sold.shop.search(["b"], first5);
+  assert.deepEqual([await inStock("7"), await inStock("8")], [false, false]);
   // An answer "out of stock" is not kept either.
   const gone = fakeSite({ intercept: ({ path }) => (path === "product/3" ? json({ product: { productId: 3, productName: "Икра", restInformation: { isAvailable: false } } }) : undefined) });
   for (let i = 0; i < 2; i++) await gone.shop.products(["1", "3"]);

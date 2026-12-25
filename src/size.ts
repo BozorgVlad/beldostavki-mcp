@@ -15,14 +15,14 @@ function toSize(count: string, amount: string, unit: string): Size {
 
 /** Names are short. A longer text is not one, and could keep these patterns busy for seconds. */
 const start = (text: string | undefined) => (text ?? "").slice(0, 300).toLowerCase();
-/** "9-14 кг" is a range, and "1 000 г" may be a number and a size. */
-const UNCLEAR = new RegExp(String.raw`\d\s*[-–]\s*${NUMBER}\s*${UNIT}|(?<![\p{L}\d.,№])\d{1,3} \d{3}\s*${UNIT}`, "u");
+const THOUSANDS = new RegExp(String.raw`\d 000\s*${UNIT}`);
 
 /** Net size written in a name: "380 г", "0,93 л", "8х62.5 г". Two different sizes give nothing rather than a guess. */
 export function parseSize(text: string | undefined): Size | undefined {
   const found: Size[] = [];
   let rest = start(text);
-  if (UNCLEAR.test(rest)) return undefined;
+  // "9-14 кг" says for whom the nappies are, and "1 000 г" would be read as 0 g.
+  if (parseRange(rest) || THOUSANDS.test(rest)) return undefined;
   const take = (pattern: string, read: (m: string[]) => Size) => {
     rest = rest.replace(new RegExp(pattern, "g"), (...m) => (found.push(read(m as string[])), " "));
   };

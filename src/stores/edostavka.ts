@@ -195,8 +195,13 @@ export class Edostavka implements Store {
   async products(ids: string[], signal?: AbortSignal) {
     // Asked before the cards: one of them may find that a refused login works again, but the cached prices are a guest's.
     const guest = this.api.asGuest;
-    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).filter((p) => p.restInformation?.isAvailable).map((p) => [String(p.productId), p]));
-    const products = await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, (card) => card?.product?.restInformation?.isAvailable)).product));
+    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).map((p) => [String(p.productId), p]));
+    const isAvailable = (p: RawProduct | undefined) => Boolean(p?.restInformation?.isAvailable);
+    const products = await each(ids, async (id) => {
+      const p = known.get(id);
+      // The last search beats an older card, too.
+      return toProduct(p && isAvailable(p) ? p : (await this.#card(id, signal, p ? undefined : (card) => isAvailable(card?.product))).product);
+    });
     return { products, note: guest ? GUEST : await this.#note(signal) };
   }
 

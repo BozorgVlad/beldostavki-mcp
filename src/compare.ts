@@ -23,7 +23,7 @@ export function problem(p: Product, quantity: number): string | undefined {
   const { minQuantity: min = 1, step = 1, maxQuantity: max = Infinity } = p;
   if (!p.available || max <= 0) return "out of stock";
   // The site may also give null or zero.
-  if (!p.price) return "no price";
+  if (!p.price) return p.priceWithCard ? "only the price with the loyalty card is known" : "no price";
   if (p.byWeight && !p.packKg) return "the weight of a pack is unknown, so it cannot be ordered";
   if (quantity > max) return `at most ${max} can be ordered`;
   if (quantity < min) return `sold from ${min}`;

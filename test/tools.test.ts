@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../src/server.js";
 import { STORES } from "../src/stores/types.js";
+
+// The remembered pairs of the user are not for tests.
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "beldostavki-tools-"));
+after(() => rmSync(process.env.HOME!, { recursive: true, force: true }));
 
 const product = { id: "1", name: "Молоко", price: 2, byWeight: false, available: true, barcodes: ["4810000000000"] };
 /** Calls one tool of a server whose stores answer from memory. */

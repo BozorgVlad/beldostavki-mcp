@@ -223,7 +223,7 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
-- Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. What the cart shows comes first: a product that got in with another amount is `adjusted`, however the request ended.
+- Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. A product that got in with another amount is `adjusted`, also when the time ended before its amount was set. If a request got no answer it stays `unknown`, because the amount may still change.
 - Edostavka's delivery terms need two more requests, so they are left out when nothing was written or a removal was held back.
 - Before a change Edostavka is asked for the account again, not from memory. Without a clear answer nothing is written.
 - If the cart cannot be read after a write, the whole answer is `unknown` and tells the agent to call `get_cart` first.
@@ -270,7 +270,7 @@ A missing or malformed required field (id, quantity, unit, price, total) is an e
 - The login page keeps its random address, Host check and JSON-only requests. The limit of five codes is enforced before each request, and nothing is saved after the login has ended. Today parallel requests bypass that limit.
 - Login attempts and their addresses are kept per store. SMS requests have a cooldown per store.
 - Temporary Edostavka browser profiles are also cleaned up at startup.
-- Text written by a site is data, not instructions. The descriptions of the tools that show it say so. Site messages go in their own `siteMessage` field. Control and invisible characters are removed, the length is capped, and an answer above 10 MB is refused.
+- Text written by a site is data, not instructions. The descriptions of the reading tools say so. Site messages go in their own `siteMessage` field. Control and invisible characters are removed, the length is capped, and an answer above 10 MB is refused.
 - Tokens, the phone number and the SMS code never reach the model's context.
 
 ## Edostavka live check

@@ -28,7 +28,7 @@ test("an unclear size is unknown, not a guess", () => {
   assert.equal(parseSize("Банан"), undefined);
   assert.equal(parseSize("Подгузники 9-14 кг, 62 шт"), undefined);
   assert.equal(parseSize("Сахар 1 000 г"), undefined);
-  assert.deepEqual(parseSize("Мука в/с №1 500 г"), g(500));
+  for (const name of ["Мука в/с №1 500 г", "Barilla № 5 500 г", "Кофе 3 в 1 500 г", "Сыр №5 - 500 г", "Чай 2025 - 0,5 кг"]) assert.deepEqual(parseSize(name), g(500), name);
   // A hostile name must not keep the server busy.
   const began = performance.now();
   for (const parse of [parseSize, parsePercent, parseRange]) parse("1".repeat(100_000));
