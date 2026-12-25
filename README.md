@@ -1,38 +1,42 @@
 # beldostavki-mcp
 
-One local MCP server for three Belarusian grocery deliveries: Edostavka (Evroopt), Gippo and Green. An agent can search all of them at once, compare a shopping list, read past orders and fill carts. It cannot place or pay for an order.
+**Русский** | [English](README.en.md)
 
-This is an unofficial project. The stores do not support it and can change their sites at any time.
+Неофициальный локальный MCP-сервер для трёх белорусских доставок продуктов: Едоставка (Евроопт), Gippo и Green. MCP-сервер даёт новые инструменты ИИ-агенту, например Claude. С этим сервером агент ищет продукты сразу во всех трёх магазинах, сравнивает список покупок, смотрит прошлые заказы и собирает корзину. Заказ он не оформляет и не оплачивает: это делаешь ты сам на сайте магазина.
 
-## Install
+Проект не связан с магазинами. Они его не поддерживают и могут изменить свои сайты в любой момент.
+
+## Установка
 
 ### Claude Desktop
 
-1. Download [beldostavki-mcp.mcpb](https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/download/beldostavki-mcp.mcpb).
-2. Open the file and press Install. If it does not open, drag it into Settings, Extensions in Claude.
+1. Скачай [beldostavki-mcp.mcpb](https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/download/beldostavki-mcp.mcpb).
+2. Открой файл и нажми Install. Если он не открывается, перетащи его в Claude: Settings, Extensions.
 
-Nothing else is needed: Claude Desktop brings its own Node.js. For a new version, install the new file the same way.
+Больше ничего не нужно: Node.js у Claude Desktop свой. Новую версию ставь так же, новым файлом.
 
-### Claude Code
+### Claude Code и другие агенты
 
-With [Node.js](https://nodejs.org) 22 or newer:
+Нужен [Node.js](https://nodejs.org) 22 или новее:
 
 ```bash
 npm install -g https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/download/beldostavki-mcp.tgz
 claude mcp add --scope user beldostavki -- beldostavki-mcp
 ```
 
-For a new version, run the first line again and restart Claude. Any other MCP client starts the same command, `beldostavki-mcp`.
+Чтобы обновиться, повтори первую строку и перезапусти Claude. Любой другой агент, который умеет запускать локальные MCP-серверы, запускает ту же команду: `beldostavki-mcp`.
 
-To use only some stores, add `--stores`:
+Если нужны не все магазины, добавь `--stores`:
 
 ```bash
 claude mcp add --scope user beldostavki -- beldostavki-mcp --stores gippo,green
 ```
 
-## First steps
+Названия магазинов: `edostavka`, `gippo`, `green`.
 
-Just ask, in any language. Search works at once. For carts and past orders the agent opens a window where you sign in to the store yourself.
+## С чего начать
+
+Просто попроси своими словами. Поиск работает сразу. Для корзины и прошлых заказов агент откроет страницу, где ты сам войдёшь в магазин.
 
 - «Найди творог 5% во всех магазинах, где дешевле за килограмм?»
 - «Вот список: молоко, гречка, яйца, сыр. Где выгоднее с доставкой?»
@@ -40,72 +44,193 @@ Just ask, in any language. Search works at once. For carts and past orders the a
 - «Собери в Gippo продукты для борща на четверых, сначала покажи список»
 - «Верни корзину, как была»
 
-Then open the store's site and check out there.
+Потом открой сайт магазина и оформи заказ там.
 
-## Tools
+## Инструменты
 
-| Tool | What it does |
+| Инструмент | Что делает | Вход |
+|---|---|---|
+| `search_products` | ищет в одном или нескольких магазинах, до 20 запросов за раз | не нужен |
+| `get_product` | карточка товара: описание, хранение, наличие, ссылка; в Едоставке ещё состав и отзывы | не нужен |
+| `compare_basket` | считает один список покупок в нескольких магазинах; если подключён один магазин, его нет | не нужен, но без него может не быть цены доставки |
+| `get_cart` | корзины с суммами и известными условиями доставки | нужен |
+| `update_cart` | задаёт количество товаров в корзине одного магазина, заменяет корзину целиком или возвращает прежнюю, а потом сообщает, что в ней на самом деле | нужен, и адрес тоже |
+| `get_orders` | товары из прошлых заказов | нужен |
+| `shopping_rules` | хранит твои постоянные пожелания, например «кешью только жареный» | не нужен |
+| `login` | открывает страницу, где ты входишь сам | |
+| `get_delivery_address` | сохранённые адреса (Gippo и Green) | нужен |
+| `set_delivery_address` | переключает на другой сохранённый адрес (Gippo и Green) | нужен |
+
+Меняют что-то в магазине или во входе только `update_cart`, `set_delivery_address` и `login`. `compare_basket` и `shopping_rules` в магазинах ничего не меняют, но пишут файлы на твоём компьютере. Остальные помечены как «только чтение», поэтому их можно разрешить агенту без вопросов.
+
+## Вход
+
+Когда нужен вход, агент вызывает `login`, и в твоём браузере открывается местная страница. Вводишь там белорусский мобильный номер и код из SMS. Они уходят только в магазин, агент их не видит. Если страница не открылась, попроси у агента ссылку.
+
+Аккаунту Едоставки нужен ещё и адрес доставки. Если его нет, после страницы откроется окно с сайтом магазина: укажи адрес там. В это окно можно перейти и по ссылке на странице, чтобы войти с паролем или если страница не работает. Для окна нужен Chrome или Edge. Если браузер стоит в необычном месте, укажи путь к нему в переменной `CHROME_PATH`.
+
+Вход хранится в твоей домашней папке:
+
+| Магазин | Файл |
 |---|---|
-| `search_products` | searches one or more stores, up to 20 queries per call |
-| `get_product` | ingredients, nutrition, stock, reviews (Edostavka) |
-| `compare_basket` | prices one shopping list in several stores; not offered with a single store |
-| `get_cart` | carts with totals and known delivery terms |
-| `update_cart` | sets quantities in the cart of one store, replaces the cart or brings an earlier one back, and reports what it really holds afterwards |
-| `get_orders` | products of past orders |
-| `shopping_rules` | keeps your lasting wishes, such as "only roasted cashews" |
-| `login` | opens a window where you sign in yourself |
-| `get_delivery_address` | saved addresses (Gippo and Green) |
-| `set_delivery_address` | switches to another saved address (Gippo and Green) |
+| Едоставка | `~/.edostavka-mcp/token` |
+| Gippo | `~/.gippo-market-mcp/token` |
+| Green | `~/.greendostavka-mcp/session` |
 
-Only `update_cart`, `set_delivery_address` and `login` change anything in a store or a login. `compare_basket` changes no store, but remembers exact pairs and approved substitutes on your computer, and `shopping_rules` keeps your rules there. The others are marked as read-only, so a client can allow them without asking.
+По сути это пароль: не вставляй его в чат и никому не отправляй. Чтобы выйти, удали файл. Чтобы сменить аккаунт, попроси об этом агента: вход на сайте в твоём обычном браузере здесь ничего не меняет.
 
-## Signing in
+Корзины, прошлые заказы, твои правила и адреса, если агент их запросил, попадают в контекст модели. Номер телефона, код и сам вход не попадают.
 
-Search works without a login. For carts and orders the agent calls `login`, and a page opens in your browser. Your account in Edostavka also needs a delivery address: if it has none, a window with the store's site opens after the page, and you set it there. The page has a link to that window too, for signing in with a password or when the page does not work. The window needs Chrome or Edge; if it is in an unusual place, set its path in `CHROME_PATH`. Your phone number and SMS code go to the store only; the agent never sees them.
+## Что важно знать
 
-Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside. To use another account, ask the agent to switch it: signing in on the site in your own browser changes nothing here.
+### Цены
 
-## Comparing a list
+Цены и наличие зависят от адреса. Без входа или без адреса это цены магазина по умолчанию, и агент об этом скажет.
 
-The agent takes the products of one store, from a past order, a cart or a search, and passes them to `compare_basket`. The answer has the lines of each store and what you pay there with delivery, a comparison of the stores over the goods they share, once for the same goods only and once with substitutes, and the cheapest way to split the list. Sums are recounted to equal amounts, so a smaller pack does not look cheaper. A substitute says how it differs. The answer names no winner.
+Весовые товары считаются фасовками: 3 банана и 3 фасовки бананов не одно и то же. Сумма за них примерная, магазин взвесит товар при сборке.
 
-For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then by a substitute you approved before. Otherwise it offers up to three similar products, which are never counted.
+### Сравнение списка
 
-Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file. `gippo-ids.txt` beside it holds the short ids that the agent gets instead of Gippo's long ones; without it the agent has to search again, and pairs with Gippo products are not recognised until it has.
+Агент берёт товары одного магазина из прошлого заказа, корзины или поиска и передаёт их в `compare_basket`. В ответе:
 
-## Filling a cart
+- что нашлось в каждом магазине и сколько ты заплатишь там с доставкой;
+- сравнение магазинов по товарам, которые есть в обоих или во всех трёх: отдельно по одинаковым и отдельно вместе с заменами;
+- самый дешёвый найденный способ разделить список между магазинами.
 
-The agent sends the final quantity of each product: pieces, or packs for goods sold by weight. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
+Суммы пересчитываются на одинаковое количество, поэтому маленькая пачка не кажется дешевле. Про замену сказано, чем она отличается. Победителя сервер не называет.
 
-The last twenty carts of each store, before and after changes, are kept on your computer, enough to undo about ten changes. They can be brought back while you stay signed in: ask the agent to undo a change or to bring an earlier cart back. Goods that have run out since, but are still in the cart, stay as they are and do not stop the rest.
+Если для товара в каком-то магазине ничего не выбрано, сервер ищет сам: сначала по запомненной паре, потом по штрихкоду (Gippo и Green), потом среди замен, которые ты уже одобрил. Если не нашёл, предлагает до трёх похожих товаров, но в сумму их не включает.
 
-To order, sign in on the site with the same phone number as here, or you will see another cart or an empty one. The agent tells you this together with what you pay with delivery, without bags.
+Если пара запомнилась неверно, точный выбор в следующий раз её заменит. Чтобы забыть все пары, удали `matches.json`.
 
-Your rules and approved substitutes are in `~/.beldostavki-mcp/preferences.json`. All clients on this computer share them.
+### Корзина
 
-- **Green** opens the cart from the header of any page. It also keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the cart the agent filled. Open the site in a private window and sign in there, or empty the cart on the site first. If it has already happened, empty the cart on the site, ask the agent to bring the filled one back, and reload the page.
-- **Gippo** resets the payment method when the address changes. You pick it at checkout anyway.
-- **Edostavka** asks for a delivery address first. If the account has none, `login` opens a window where you set it.
+Агент отправляет итоговое количество каждого товара. Остальное в корзине не трогается. Убирает он что-то только после того, как всё новое уже в корзине. В ответе то, что действительно лежит в корзине, что не получилось и почему, и какие строки за это время изменил кто-то другой.
 
-Only one change of a store runs at a time, also when Claude, Pi and T3 each run their own copy of this server. That works on Windows. On other systems two copies can overwrite each other's changes in Green. Your own browser and phone are never locked out.
+На твоём компьютере хранятся последние двадцать корзин каждого магазина, до и после изменений. Этого хватает, чтобы отменить около десяти изменений. Попроси агента отменить изменение или вернуть прежнюю корзину. Это работает, пока ты не вошёл заново. Товары, которые с тех пор закончились, но ещё лежат в корзине, останутся на месте и не помешают вернуть остальное.
 
-## When Edostavka stops answering
+Оформляя заказ, войди на сайте с тем же номером телефона, что и здесь, иначе увидишь другую корзину или пустую. Агент напомнит об этом и скажет, сколько выйдет с доставкой, без пакетов.
 
-Edostavka sometimes shows a browser check or limits requests. The server then leaves it alone for one hour and says when it will try again. It does not try to get around the check. The other stores keep working.
+### Особенности магазинов
 
-## Development
+- **Green может заменить собранную корзину.** Сайт хранит копию корзины в твоём браузере. Если она не пуста, при открытии сайта она заменит ту, что собрал агент. Открой сайт в приватном окне и войди там или сначала очисти корзину на сайте. Если это уже случилось, очисти корзину на сайте, попроси агента вернуть собранную и обнови страницу. Отдельной страницы корзины у Green нет, она открывается из шапки сайта.
+- **Gippo** при смене адреса сбрасывает способ оплаты. Его всё равно выбираешь при оформлении.
+- **Едоставка** иногда показывает проверку браузера или ограничивает запросы. Тогда сервер на час оставляет её в покое и говорит, когда попробует снова. Обойти проверку он не пытается. Остальные магазины продолжают работать.
+
+### Несколько программ сразу
+
+Корзину одного магазина одновременно меняет только одна программа, даже если Claude и другой агент запустили каждый свою копию сервера. Так работает только на Windows. На других системах две копии могут затереть изменения друг друга в Green. Твой браузер и телефон это не ограничивает.
+
+### Файлы на компьютере
+
+Кроме входа, сервер хранит в `~/.beldostavki-mcp`:
+
+| Файл | Что в нём |
+|---|---|
+| `matches.json` | какие товары в разных магазинах одинаковые: только названия магазинов и номера товаров |
+| `preferences.json` | твои правила и одобренные замены, общие для всех агентов на этом компьютере |
+| `carts-<магазин>.json` | последние корзины |
+| `gippo-ids.txt` | короткие номера товаров Gippo, которые агент получает вместо длинных. Без файла агенту придётся искать товары заново, и до этого пары с Gippo не узнаются |
+
+## Ограничения
+
+**Чего сервер не делает**
+
+- Не оформляет и не оплачивает заказ, не выбирает время доставки.
+- Не показывает купоны, бонусы, личные предложения, списки скидок и историю цен. Старую цену и цену по карте показывает.
+- Не знает статус заказа. Для Едоставки не отличает отменённый заказ от выполненного.
+- Не добавляет новые адреса. В Gippo и Green переключает только сохранённые, в Едоставке адрес меняешь ты сам на сайте.
+- Не обходит проверки и блокировки магазинов.
+- Не работает без компьютера, на котором запущен. Войти с телефона нельзя.
+
+**Числа**
+
+| Что | Сколько |
+|---|---|
+| запросов в одном поиске | до 20, до 30 товаров на запрос |
+| товаров в одном сравнении или изменении корзины | до 50 |
+| количество одного товара | до 999 и не больше лимита магазина |
+| прошлых заказов за раз | до 8 на магазин |
+| постоянных правил | до 30 |
+| прежних корзин | 20 на магазин |
+| один вызов инструмента | до минуты; длинный список агент продолжит следующим вызовом |
+| страница входа | 10 минут, 5 SMS (не чаще раза в минуту) и 5 попыток ввести код |
+| номер телефона | только белорусский мобильный: 25, 29, 33, 44 |
+| запросов к сайту одновременно | Едоставка: один и не чаще двух в секунду, Gippo и Green: до трёх |
+
+**Что может пойти не так**
+
+- **Едоставка может не отвечать час и дольше**, даже если в браузере она открывается: сайт отличает программу от браузера. Если первый запрос после паузы снова отклонён, час начинается заново. Войти в это время тоже не получится. Повторный поиск в Едоставке отвечает из памяти, цены в нём могут быть старше на 5 минут.
+- **Сайт может измениться**, и магазин перестанет работать до обновления сервера. Тогда агент получит ошибку, а не пустую корзину.
+- **Сравнение неполное.** Штрихкодов у Едоставки нет, поэтому одинаковые товары там подбирает агент, и он может ошибиться. Похожесть он оценивает по названию, марке, размеру и жирности, вкус и качество сервер не сравнивает.
+- **Разделение списка между магазинами** не всегда самое дешёвое из возможных: в проверке на случайных списках в 2% случаев нашёлся вариант дешевле, самое большее на 3,12 рубля.
+- **Итог на сайте может отличаться** из-за веса, пакетов, купонов и изменения цен.
+
+## Как устроено внутри
+
+```mermaid
+flowchart LR
+    A[Агент] <-->|MCP| S[beldostavki-mcp]
+    U[Ты: страница входа] -->|номер и код| S
+    S <--> E[Едоставка]
+    S <--> G[Gippo]
+    S <--> R[Green]
+    S <--> F[(Файлы в домашней папке)]
+```
+
+Агент сам запускает сервер на твоём компьютере и вызывает его инструменты. Сервер отправляет запросы сайтам магазинов, приводит ответы к одному виду (цены, фасовки, количество) и возвращает агенту короткий текст. Своего сервера в интернете у проекта нет. Поиск Green идёт через Diginetica, как и на самом сайте: туда уходят текст запроса и номер магазина, а вход нет.
+
+Главное в `src/`:
+
+| Файл | За что отвечает |
+|---|---|
+| `server.ts` | описания инструментов |
+| `stores/edostavka.ts`, `gippo.ts`, `green.ts` | запросы к магазинам |
+| `basket.ts`, `compare.ts`, `match.ts` | сравнение списка и поиск того же товара |
+| `cart.ts`, `snapshots.ts`, `lock.ts` | изменение корзины, прежние корзины, защита от одновременных изменений |
+| `login/` | страница входа и окно Едоставки |
+
+Что защищает от ошибок:
+
+- После каждого изменения сервер заново читает корзину: сайт может ответить «OK» и ничего не сделать.
+- Если сайт не ответил на изменение, сервер его не повторяет, а сообщает, что результат неизвестен.
+- Вход каждого магазина отправляется только на его адрес.
+- Тексты с сайтов помечены для агента как данные, а не указания.
+- Каждый вызов укладывается примерно в минуту. Что не успел, сервер называет, и агент может продолжить.
+
+### Что проверено
+
+На живых сайтах проверено: поиск, карточки товаров и чтение корзины; добавление, повторная отправка и удаление товаров во всех трёх магазинах; возврат прежней корзины в Gippo.
+
+На живых сайтах не проверено:
+
+- новая страница входа Едоставки с настоящим SMS;
+- замена корзины целиком (`replace`);
+- возврат прежней корзины в Едоставке и Green;
+- переключение адреса.
+
+Ещё не проверены установка `.mcpb` в настоящем Claude Desktop и работа на macOS и Linux. Всё это покрыто только тестами на поддельных сайтах или не покрыто совсем. Подробности и даты есть в [описании устройства](docs/design.md#checks-on-the-live-sites).
+
+## Разработка
 
 ```bash
 git clone https://github.com/BozorgVlad/beldostavki-mcp.git
 cd beldostavki-mcp
 npm install
-npm test         # builds into dist-test and leaves dist alone
-npm run build    # builds dist; a client can start it with: node <path>/dist/src/index.js
-npm run release  # makes the two files of a release in out/
+npm test         # собирает в dist-test, dist не трогает, на сайты магазинов не ходит
+npm run build    # собирает dist; запуск: node <путь>/dist/src/index.js
+npm run release  # делает два файла релиза в out/
 ```
 
-For a release, set the same version in `package.json`, `manifest.json` and `src/server.ts`, then attach both files from `out/` to a GitHub release. Their names never change, so the links above always lead to the latest one.
+Для релиза поставь одну и ту же версию в `package.json`, `manifest.json` и `src/server.ts` и приложи оба файла из `out/` к релизу на GitHub. Их имена не меняются, поэтому ссылки выше всегда ведут на последнюю версию.
 
-The three separate servers that came before this one are no longer needed. Do not connect one of them to a store that this server fills too: they do not know its lock.
+Подробнее, на английском:
 
-The [design](docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md) has the rules the server follows and a table of the source files. The plans it was built from are in the git history only.
+- [docs/design.md](docs/design.md): правила сервера, особенности сайтов, проверки и таблица всех файлов;
+- [docs/decisions/](docs/decisions/README.md): какие решения приняты и почему.
+
+Раньше были три отдельных сервера: [edostavka-mcp](https://github.com/BozorgVlad/edostavka-mcp), [gippo-market-mcp](https://github.com/BozorgVlad/gippo-market-mcp) и [greendostavka-mcp](https://github.com/BozorgVlad/greendostavka-mcp). Они работают и используют те же файлы входа, но не подключай такой сервер к магазину, который уже обслуживает этот: он не знает о защите от одновременных изменений.
+
+## Лицензия
+
+[MIT](LICENSE)

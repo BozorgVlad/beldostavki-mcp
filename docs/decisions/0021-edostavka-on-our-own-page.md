@@ -1,0 +1,25 @@
+# 21. Edostavka: sign in on our own page, the window only for the address
+
+Date: 2026-12-25 · Status: accepted
+
+## Context
+
+Gippo and Green sign in on a [local page](0012-login-stays-out-of-the-model.md), Edostavka in [a window of its site](0013-edostavka-in-a-browser-window.md). The window needs Chrome or Edge and is a second way to learn. The site's own login turned out to be two plain requests, one for the number and one for the code, and no captcha was seen.
+
+## Decision
+
+Edostavka uses the same local page. The window opens only when the account has no delivery address, or when the user chooses it on the page.
+
+## Why
+
+- All three stores now sign in alike, in the user's usual browser.
+- Page, SMS limits and protection were already shared by Gippo and Green, so little code was added.
+- The window stays, because the address still has to be set on the site, and because the page may fail.
+- If the site answers with a browser check, the login ends and the usual [pause](0009-do-not-get-around-protection.md) starts. The page does not try to pass it.
+
+## Consequences
+
+- The phone number and the code now go through the server on their way to Edostavka, as for the other two. They are not stored and not shown to the model.
+- The requests come from the server and not from a browser, so a block that stops searches stops the login too.
+- **Not tried on the live site yet.** The site was blocking the server on the day the page was written. It is tested against a fake site only.
+- An account without an address still needs Chrome or Edge.
