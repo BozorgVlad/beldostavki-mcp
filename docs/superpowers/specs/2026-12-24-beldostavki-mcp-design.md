@@ -37,7 +37,7 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 - Reads and writes are separate tools, so a client can allow reads without prompting. `readOnlyHint` and `destructiveHint` are set per tool.
 - A product id is always a string. The server checks its format for the given store.
 - Gippo's ids have 36 characters, so the model gets a short one, `g` and up to 8 digits, always the same for a product. `~/.beldostavki-mcp/gippo-ids.txt` leads back to the long one. An id that is not there is refused, and the agent searches again. If two products would get the same short id, the second keeps its long one.
-- `login` with `switchAccount` opens the window although a login is saved. If a login without it was already going on, the answer says so when that one ends. The old login stays until the new one works. Without it, the answer says that no window was opened.
+- `login` with `switchAccount` opens the window although a login is saved. If what ended is a login from before the call, the answer says so. The old login stays until the new one works. Without it, the answer says that no window was opened.
 - Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
 - The Edostavka address is entered by the user in the login window, as now.
 
@@ -180,7 +180,7 @@ The first two are priced like a pick, with the same number of packs and the `mat
 
 - The query is the first word of the name, the brand and the percentage. Without a brand it is the first two words that are not a size.
 - Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. Double letters count as one, so `Слуцкий` equals `Слуцкi`. One name may contain the other.
-- A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common, or one if they have only one.
+- A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common, or one if they have only one; short words such as `Чай` must be in the name.
 - Sizes must be equal within 1%, multipacks included: `8х62.5 г` is 500 g. Percentages must be equal if both names have one.
 - An unknown size or percentage does not exclude a candidate: the agent sees the name and decides.
 - Nutrition is not used: it is often missing, and different flavours have the same values.

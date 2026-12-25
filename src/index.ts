@@ -24,7 +24,7 @@ const READ_MS = 45_000;
 const SIGNED_IN_MS = 15_000;
 
 const OLD_LOGIN = "This login was saved earlier, so no window was opened. Signing in on the site in a browser does not change it: for another account call login with switchAccount.";
-const JOINED_LOGIN = "This is the end of a login that had started before the switch was asked for. If it is not the wanted account, call login with switchAccount again.";
+const JOINED_LOGIN = "This login had been started before this call. If it is not the account the user wants now, call login with switchAccount again.";
 
 /** Aborted when this process is asked to stop, so a login window does not outlive it. */
 const stopping = new AbortController();

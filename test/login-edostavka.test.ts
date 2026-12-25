@@ -53,7 +53,7 @@ test("a saved login is enough, unless the user wants another account", async () 
   assert.deepEqual([await signIn(true, false), opened.length], ["saved", 0]);
   assert.deepEqual([await signIn(true, true), await signIn(false, false)], ["new", "new"]);
   assert.deepEqual(opened, [true, false]);
-  // A switch that meets a login started without it says so, and the next one opens a window of its own.
+  // A switch that hears about an earlier login says so, and the next one opens a window of its own.
   const windows: boolean[] = [];
   const mixed = new LoginAttempt(async (_, switching) => { windows.push(switching); await sleep(60); }, 20);
   assert.equal(await mixed.signIn(async () => false, false), "waiting");
@@ -61,7 +61,7 @@ test("a saved login is enough, unless the user wants another account", async () 
   assert.equal(await mixed.signIn(async () => true, true), "joined");
   assert.equal(await mixed.signIn(async () => true, true), "waiting");
   await sleep(80);
-  assert.equal(await mixed.signIn(async () => true, true), "new");
+  assert.equal(await mixed.signIn(async () => true, true), "joined");
   assert.deepEqual(windows, [false, true]);
   // A switch that starts while the site is asked about the old login is not overlooked.
   const late = new LoginAttempt(() => new Promise(() => {}), 20);

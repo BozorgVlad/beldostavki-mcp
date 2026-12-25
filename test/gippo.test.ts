@@ -257,7 +257,10 @@ test("one new pack needs one request, if the site shows that it is in the cart",
   const site = fakeSite({ cart: {} });
   await site.shop.put([{ id: "banana", quantity: 1, packKg: 1.1 }, { id: "few", quantity: 1 }], await site.shop.cart());
   assert.deepEqual([site.cart, site.writes().length], [{ banana: 1.1, few: 1 }, 2]);
-  // An answer without the cart proves nothing.
+  // Another product with the same amount proves nothing, and neither does an answer without the cart.
+  const other = fakeSite({ cart: { banana: 3 } });
+  await other.shop.put([{ id: "few", quantity: 3 }], await other.shop.cart());
+  assert.deepEqual([other.cart, other.writes().length], [{ banana: 3, few: 3 }, 2]);
   const silent = fakeSite({ cart: {}, intercept: (r) => (r === "POST shop/basket/products" ? (silent.cart.few = 1, json({})) : undefined) });
   await silent.shop.put([{ id: "few", quantity: 1 }], await silent.shop.cart());
   assert.deepEqual(silent.writes(), ["POST shop/basket/products", "POST shop/basket/products/few"]);

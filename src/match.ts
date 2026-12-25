@@ -37,8 +37,8 @@ function sharedWords(a: Product, b: Product): number {
 /** Good enough to show to the agent, not to decide: another flavour of the same brand passes too. */
 export function isCandidate(wanted: Product, p: Product): boolean {
   if (!p.available || p.byWeight || !mayBeSame(wanted, p)) return false;
-  // Goods without a brand have only their words, some just one: "Сметана".
-  if (!wanted.brand) return sharedWords(wanted, p) >= Math.min(2, stems(wanted).size);
+  // Goods without a brand have only their words, some just one: "Сметана", or a short one: "Чай".
+  if (!wanted.brand) return stems(wanted).size ? sharedWords(wanted, p) >= Math.min(2, stems(wanted).size) : plain(p.name).includes(plain(queryFor(wanted)));
   return (p.brand !== undefined && sameBrand(wanted.brand, p.brand)) || inName(wanted.brand, p);
 }
 
@@ -47,8 +47,10 @@ export const closest = (wanted: Product, candidates: Product[]): Product[] => ca
 
 /** What to type into the search of another store: the first word, the brand and the percentage, or the first two words. */
 export function queryFor(p: Product): string {
+  // A comma inside "2,5%" does not end a word.
+  const words = p.name.split(/(?:\s|,(?!\d)|(?<!\d),)+/).filter(Boolean);
   // Not the size: "Молоко, 1 л".
-  const [first = "", second = ""] = p.name.split(/[\s,]+/).filter((word) => word.includes("%") || !/^(\d.*|к?г|м?л|шт)\.?$/i.test(word));
+  const [first = words[0] ?? "", second = ""] = words.filter((word) => word.includes("%") || !/^(\d.*|к?г|гр|м?л|шт)\.?$/i.test(word));
   if (!p.brand) return `${first} ${second}`.trim();
   const percent = parsePercent(p.name);
   return [plain(p.brand.split(" ")[0]!) === plain(first) ? "" : first, p.brand, percent === undefined ? "" : `${percent}%`].filter(Boolean).join(" ").slice(0, 100);
