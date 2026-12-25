@@ -25,17 +25,19 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 |---|---|---|
 | `search_products` | `queries`, `stores?`, `limit?`, `page?`, `sort?` | all by default |
 | `get_product` | `store`, `id` | one |
-| `compare_basket` | `items`, `stores?` | all by default |
+| `compare_basket` | `items`, `stores?`, `find?` | all by default |
 | `get_cart` | `stores?` | all by default |
 | `update_cart` | `store`, `items` | one, required |
 | `get_orders` | `stores?`, `last?` | all by default |
-| `login` | `store` | one, required |
+| `login` | `store`, `switchAccount?` | one, required |
 | `get_delivery_address` | `store` | `gippo` or `green` |
 | `set_delivery_address` | `store`, `savedId` | `gippo` or `green` |
 
 - Writes have no default store.
 - Reads and writes are separate tools, so a client can allow reads without prompting. `readOnlyHint` and `destructiveHint` are set per tool.
 - A product id is always a string. The server checks its format for the given store.
+- Gippo's ids have 36 characters, so the model gets a short one, `g` and up to 8 digits, always the same for a product. `~/.beldostavki-mcp/gippo-ids.txt` leads back to the long one. An id that is not there is refused, and the agent searches again.
+- `login` with `switchAccount` opens the window although a login is saved. The old login stays until the new one works. Without it, the answer says that no window was opened.
 - Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
 - The Edostavka address is entered by the user in the login window, as now.
 
@@ -55,7 +57,11 @@ The server does not cut the number of products to save tokens. The agent chooses
 
 A long list across three stores can exceed the result size Claude Code accepts by default, so `search_products` declares a higher limit with `anthropic/maxResultSizeChars`.
 
-The answer of `search_products` is text, not JSON: one table per store, with the field names in its first line and a heading for each query. Every other answer is JSON. Measured on 139 products: 8,023 tokens instead of 11,502. Two models answered 19 questions about each format without a mistake.
+The answer of `search_products` is text, not JSON: one table per store, with the field names in its first line and a heading for each query. A product that several queries find is listed once, and later queries name its id. Measured on 139 products: 8,023 tokens instead of 11,502. Two models answered 19 questions about each format without a mistake.
+
+Carts, past orders, comparisons and changes of a cart are text too: `name: value` lines and tables. Product cards, addresses, logins and errors of a whole call are JSON.
+
+The description asks for short queries, brand and variety. Of 27 products of a real order, such queries had the right one among the first five 26 times, long ones with size and type 22 times (2026-12-25).
 
 Search needs no login. The tool description says not to call `login` just to search. Without a login or an address, prices come from the store's default location and the response carries a note.
 
@@ -144,7 +150,7 @@ For each store:
 - `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;
 - `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
-- as separate lists: `notPicked` items with their `candidates` (an empty list means that nothing similar was found) or with the reason why they were not looked for; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
+- as separate lists: `notPicked` items with their `candidates` or with the reason why they were not looked for; `nothingSimilar`, the names of the items that were looked for in vain; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
 - `delivery`: only what the store itself supplied, otherwise `null`. Gippo's zero price is left out: it may only mean that the current cart is large enough.
 
 For the whole call:
@@ -156,11 +162,11 @@ Bags are never part of goods totals.
 
 ### Finding the same product in another store
 
-If an item has no pick in one of the requested `stores`, the server looks for the same product there, in this order:
+If an item has no pick in one of the requested `stores`, the server looks for the same product there, unless `find` is false, in this order:
 
 1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
 2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
-3. **Candidates by attributes.** One search in the target store, filtered by brand, size and fat percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
+3. **Candidates by attributes.** One search in the target store, filtered by brand, size and percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
 
 The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
 
@@ -172,10 +178,11 @@ The first two are priced like a pick, with the same number of packs and the `mat
 
 **Attribute rules**
 
-- The query is the first word of the name, the brand and the fat percentage.
-- Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. One name may contain the other.
+- The query is the first word of the name, the brand and the percentage. Without a brand it is the first two words.
+- Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. Double letters count as one, so `Слуцкий` equals `Слуцкi`. One name may contain the other.
+- A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common.
 - Sizes must be equal within 1%, multipacks included: `8х62.5 г` is 500 g. Percentages must be equal if both names have one.
-- If the brand or the size is unknown, there are no candidates.
+- An unknown size or percentage does not exclude a candidate: the agent sees the name and decides.
 - Nutrition is not used: it is often missing, and different flavours have the same values.
 
 **Remembered pairs**
@@ -188,6 +195,7 @@ The first two are priced like a pick, with the same number of packs and the `mat
 **Why it works this way (measured 2026-12-24)**
 
 - Of 121 products sold in both Gippo and Green, the right one passed the attribute rules for 91. In the order of the store's search it came first 42 times and was among the first three 75 times; ordered by shared words, 80 and 90 times.
+- On a real order of 30 products (2026-12-25) the first rules offered the right product for 5 of 9 in Gippo and 15 of 18 in Green, these rules for 9 of 9 and 15 of 18.
 - Prices of 50 picks: Green 2 seconds in one request, Gippo about 8 seconds with one card each. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped. Gippo and Green read their prices again.
 
 - Edostavka has no barcode. None was found in three live product cards, and its search returned nothing for four barcodes taken from Gippo.
@@ -212,7 +220,8 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - Each product to add is looked up first. What cannot be ordered is not sent. More than the store allows is cut to its limit and reported as `adjusted`. A quantity below the minimum or between two steps is refused.
 - What the cart already holds is not sent again, so repeating a call is cheap and safe.
 - Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough.
-- `done` lists what the cart holds as asked. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`.
+- `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
+- The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
 - Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`.
 - Before a change Edostavka is asked for the account again, not from memory. Without a clear answer nothing is written.
@@ -229,7 +238,7 @@ A login is saved under the same lock, so a login in another client cannot split 
 
 ## Time budget
 
-Requests to one store run one at a time, and some clients give up after about 60 seconds. Adding 50 new products to Gippo takes 152 requests, so a call must be able to stop cleanly.
+Edostavka gets one request at a time, Gippo and Green up to three reads at once. Writes always go one by one. Some clients give up after about 60 seconds, and adding 50 new products to Gippo can take 152 requests, so a call must be able to stop cleanly. A new product needs one write instead of two when the answer of Gippo shows that it already has the wanted amount.
 
 - Every call has 55 seconds, including the wait for the lock. One request has 10.
 - A time limit is a timer of its own. `AbortSignal.timeout` inside `AbortSignal.any` is not used: Node.js 22 can collect it as garbage, and the limit never comes.
@@ -299,6 +308,8 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/stores/edostavka-api.ts`, `edostavka-pause.ts` | HTTP client of Edostavka: guest session, pacing, cache, pause after a block |
 | `src/stores/shared.ts` | helpers that keep the three stores alike |
 | `src/stores/view.ts` | which product fields the model sees |
+| `src/stores/short-ids.ts` | short ids for Gippo |
+| `src/text.ts` | answers as lines and tables |
 | `src/basket.ts` | `compare_basket`: prices the picks, looks for the missing ones, puts the answer together |
 | `src/cart.ts` | `update_cart` and `set_delivery_address`: checks, order of writes, report |
 | `src/compare.ts` | lines, totals, common totals and the split, no network |

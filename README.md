@@ -46,15 +46,15 @@ Only `update_cart`, `set_delivery_address` and `login` change anything. The othe
 
 Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is not found, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
 
-Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside.
+Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside. To use another account, ask the agent to switch it: signing in on the site in your own browser changes nothing here.
 
 ## Comparing a list
 
-The agent finds products with `search_products` and passes its picks to `compare_basket`. The answer has the lines and totals of each store, totals over the items found in every store, the cheapest split, and the delivery terms the stores report. It names no winner.
+The agent takes the products of one store, from a past order, a cart or a search, and passes them to `compare_basket`. The answer has the lines and totals of each store, totals over the items found in every store, the cheapest split, and the delivery terms the stores report. It names no winner.
 
-For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then it offers up to three similar products, which are never counted.
+For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then it offers up to three similar products, which are never counted. Goods sold by weight are left to the agent.
 
-Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file.
+Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file. `gippo-ids.txt` beside it holds the short ids that the agent gets instead of Gippo's long ones.
 
 ## Filling a cart
 
