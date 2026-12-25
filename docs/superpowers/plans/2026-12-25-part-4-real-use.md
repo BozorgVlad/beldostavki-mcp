@@ -12,6 +12,8 @@
 
 **Start:** branch `feat/real-use` from `master` (`db6314d`), 218 tests pass.
 
+**Built on 2026-12-25.** The reviews found faults in the code below. They are repaired in the three `fix:` commits after it, so the source differs from this text in `src/login/attempt.ts`, `src/match.ts`, `src/basket.ts`, `src/stores/short-ids.ts` and `src/text.ts`. The live checks of Task 7 passed: Gippo takes one request for a new pack, and the Edostavka window saved a new login.
+
 ## What went wrong and what repairs it
 
 From the session of 2026-12-25 with a real order of 30 products:
@@ -61,7 +63,7 @@ The code below was written and run in a copy of the repository on 2026-12-25. Af
 - The code was rebuilt from this text alone, with the same test results in every step.
 - Live in Gippo, with the user's consent: one new pack was put into the cart with one request, because the answer of the site contains the cart. After its removal the cart was the same as before.
 
-**Not checked, needs the user (Task 7, Step 4):**
+**Was not checked when the plan was written (Task 7, Step 4):**
 
 - Switching the Edostavka account in a real browser window. The tests cover the logic around the window, not the window.
 
