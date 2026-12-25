@@ -302,7 +302,7 @@ Some clients give up after about 60 seconds, and adding 50 new products to Gippo
 
 Stores answer independently and in parallel. A store's status is `ok`, `login_required`, `address_required`, `busy`, `not_attempted`, `unknown` or `failed` with a reason. The whole call is an error only if no store answered. An empty result and a failure are different answers. One store's results never stand in for another's. An unexpected answer to one query does not discard the others. A missing or malformed required field (id, quantity, unit, price, total) is an error or unknown, never a zero.
 
-**Blocks.** The body is checked before the status code: an HTML page means the store is blocked, never `login_required`, unless it comes with a server error, which means that the store is down. Edostavka's page of verification for programs is the one exception: it carries the cookie the API wants, so the server sends that cookie back once and repeats the request, as in [22](decisions/0022-pass-the-check-as-given.md). After any other HTML page or HTTP 429, or a 403 that is not a login refusal, the server sends that store nothing more in this call. The response says that the site requires a browser check or limits requests. The server forges no cookies or headers and does not pose as a browser. Its `User-Agent` says that it is an unofficial program.
+**Blocks.** The body is checked before the status code: an HTML page means the store is blocked, never `login_required`, unless it comes with a server error, which means that the store is down. Edostavka's page of verification for programs is the one exception: it carries the cookie the API wants, so the server sends that cookie back once and repeats the request, as in [22](decisions/0022-pass-the-check-as-given.md). If the check stays for a saved login but not for a guest, searches go on as a guest and the rest reports a block without a pause. After any other HTML page or HTTP 429, or a 403 that is not a login refusal, the server sends that store nothing more in this call. The response says that the site requires a browser check or limits requests. The server forges no cookies or headers and does not pose as a browser. Its `User-Agent` says that it is an unofficial program.
 
 **Edostavka only: pause, pacing and cache.**
 
@@ -341,6 +341,7 @@ What was found on the live sites or in their own code, beyond the units, deliver
 - Past orders come 8 to a page, in no documented order, and do not say which were cancelled.
 - On 2026-12-24 the site first returned a browser check, then 403, then stopped responding.
 - On 2026-12-25 it showed every program a page of verification with the value of the `hg-security` cookie in it. The home page gave a session once that cookie was sent back, and a guest search with it returned real prices. A saved login and the sign-in were not tried.
+- On 2026-12-26 it did not show that page, neither to a guest nor to a saved login.
 
 **Gippo**
 
@@ -386,8 +387,11 @@ What was found on the live sites or in their own code, beyond the units, deliver
 - Gippo and Green: 15 queries sent at once took about 5 seconds in Gippo and 9 to 11 in Green, without a refusal.
 - Edostavka: the window with the store's site saved a new login. This was before the server had a sign-in page of its own for Edostavka.
 
+**2026-12-26, Edostavka, reads only.** A guest search, and the profile, the cart with delivery slots and a search with a saved login work. The site showed no check, so passing it with a saved login is still not tried.
+
 **Not checked live**
 
+- passing Edostavka's check for programs with a saved login;
 - the sign-in page for Edostavka with a real SMS; for Gippo and Green no check through this server is recorded;
 - `replace` on a real cart, and `restore` in Edostavka and Green;
 - switching the address;
