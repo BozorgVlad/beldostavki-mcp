@@ -63,6 +63,11 @@ test("equal prices join a store that is needed anyway, whatever the order of the
   assert.deepEqual(plain(split(["same", "only"], choices)), { goodsTotal: 6, deliveryUnknown: ["gippo"], deliveries: 1, stores: { gippo: { goodsTotal: 6, items: ["same", "only"] } } });
 });
 
+test("one store wins over two at the same price", () => {
+  const choices: Choices = new Map([["edostavka", [choice("a", piece(1))]], ["gippo", [choice("b", piece(1))]], ["green", [choice("a", piece(1)), choice("b", piece(1))]]]);
+  assert.deepEqual(Object.keys(split(["a", "b"], choices).stores), ["green"]);
+});
+
 test("a split goes by prices without a card, and by exact prices per kilogram", () => {
   const card: Choices = new Map([["gippo", [choice("a", piece(5, { priceWithCard: 1 }))]], ["green", [choice("a", piece(4))]]]);
   assert.deepEqual(plain(split(["a"], card).stores), { green: { goodsTotal: 4, items: ["a"] } });
@@ -85,6 +90,7 @@ test("the delivery costs its price, nothing from a sum on, or as much as the exp
   assert.deepEqual(fee(70, edostavka), { deliveryPrice: 11.99, express: true, belowMinOrder: 9, withDelivery: 81.99 });
   assert.deepEqual(fee(70, { price: 0, minOrder: [79] }), { belowMinOrder: 9 });
   assert.deepEqual(fee(70, { price: 0, minOrder: [79], express: { price: 5, minOrder: [75] } }), { belowMinOrder: 9 });
+  assert.deepEqual(fee(10, { express: { price: 5, minOrder: [30] } }), { belowMinOrder: 20 });
   assert.deepEqual(fee(70, { express: { price: 11.99, minOrder: [0] } }), { deliveryPrice: 11.99, express: true, withDelivery: 81.99 });
   assert.deepEqual(fee(90, { minOrder: [79], express: { price: 11.99 } }), {});
 });
@@ -114,10 +120,10 @@ test("stores are compared over what they share, by equal amounts, the same goods
     ["green", [choice("молоко", piece(1))]],
   ]);
   const wanted = new Map(choices.get("edostavka")!.map((c) => [c.item, c]));
-  assert.deepEqual(compared(["молоко", "кешью", "тайна", "only here"], choices, wanted), [
+  assert.deepEqual(plain(compared(["молоко", "кешью", "тайна", "only here"], choices, wanted)), [
     { stores: "edostavka, gippo", goods: "same", items: 1, edostavka: 2, gippo: 1.5 },
     // 24 for 600 g is 20 for 500 g. An unknown size is left as it is.
-    { stores: "edostavka, gippo", goods: "with substitutes", items: 3, edostavka: 41, gippo: 23.5 },
+    { stores: "edostavka, gippo", goods: "with substitutes", items: 3, edostavka: 41, gippo: 23.5, amountsUnknown: "тайна" },
     { stores: "edostavka, green", goods: "same", items: 1, edostavka: 2, green: 1 },
     { stores: "gippo, green", goods: "same", items: 1, gippo: 1.5, green: 1 },
     { stores: "edostavka, gippo, green", goods: "same", items: 1, edostavka: 2, gippo: 1.5, green: 1 },
@@ -135,4 +141,14 @@ test("the same amount in other packs", () => {
 
 test("stores that share nothing are not compared", () => {
   assert.deepEqual(compared(["a", "b"], new Map([["gippo", [choice("a", piece(1))]], ["green", [choice("b", piece(1))]]]), new Map()), []);
+});
+
+test("a large pack does not make a second delivery look worth it, whatever the order of the stores", () => {
+  const rice = (price: number, size: string) => piece(price, { name: `Рис ${size}` });
+  const green = [choice("rice", rice(6.5, "1 кг")), choice("meat", piece(60))];
+  const gippo = [choice("rice", rice(25, "5 кг"), 1, { match: "similar" })];
+  const terms: Terms = new Map([["gippo", { price: 5, freeFrom: 60 }], ["green", { price: 4.99, freeFrom: 55 }]]);
+  for (const choices of [new Map([["gippo", gippo], ["green", green]]), new Map([["green", green], ["gippo", gippo]])] as Choices[]) {
+    assert.deepEqual(plain(split(["rice", "meat"], choices, terms, new Map([["rice", green[0]!]]))).withDelivery, 66.5);
+  }
 });

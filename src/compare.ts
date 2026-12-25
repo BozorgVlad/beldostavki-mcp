@@ -105,10 +105,12 @@ export type Terms = Map<StoreName, Delivery | null>;
 export function feeFor(goods: number, terms: Delivery | null | undefined) {
   if (!terms) return {};
   const { price, freeFrom, minOrder, express } = terms;
-  const missing = round2(Math.max(0, (minOrder?.[0] ?? 0) - goods));
+  const lacks = (minimums: number[] | undefined) => round2(Math.max(0, (minimums?.[0] ?? 0) - goods));
+  const usual = price !== undefined || freeFrom !== undefined || minOrder !== undefined;
+  const missing = lacks(usual ? minOrder : express?.minOrder);
   const fee = freeFrom !== undefined && goods >= freeFrom ? 0 : price;
   // Too little for the usual delivery, or there is none now.
-  const byExpress = (missing || (fee === undefined && !minOrder && freeFrom === undefined)) && express?.price !== undefined && goods >= (express.minOrder?.[0] ?? 0);
+  const byExpress = (missing || !usual) && express?.price !== undefined && !lacks(express.minOrder);
   const deliveryPrice = byExpress ? express.price : missing ? undefined : fee;
   return {
     deliveryPrice,
@@ -132,13 +134,15 @@ export function compared(items: string[], choices: Choices, wanted: Map<string, 
       return found.length === stores.length ? [found] : [];
     });
     const row = (goods: string, list: Choice[][]) => {
+      const unknown: string[] = [];
       const sums = list.map((found) => {
         const times = found.map((c) => timesTo(c, wanted.get(c.item) ?? found[0]!));
         // All or none, or the sums would be for different amounts.
         const alike = times.every((t) => t !== undefined);
+        if (!alike) unknown.push(found[0]!.item);
         return found.map((c, i) => exactCost(c) * (alike ? times[i]! : 1));
       });
-      return { stores: stores.join(", "), goods, items: list.length, ...Object.fromEntries(stores.map((store, i) => [store, sum(sums.map((one) => one[i]!))])) };
+      return { stores: stores.join(", "), goods, items: list.length, ...Object.fromEntries(stores.map((store, i) => [store, sum(sums.map((one) => one[i]!))])), amountsUnknown: unknown.length ? unknown.join("; ") : undefined };
     };
     const same = shared.filter((found) => found.every((c) => c.match === "exact"));
     return [...(same.length ? [row("same", same)] : []), ...(shared.length > same.length ? [row("with substitutes", shared)] : [])];
@@ -149,19 +153,19 @@ export function compared(items: string[], choices: Choices, wanted: Map<string, 
  * The cheapest way to buy the list, delivery and minimum orders included. Card prices are left out.
  * ponytail: each item goes to the cheapest of the stores used, nothing is moved to reach a free delivery.
  */
-export function split(items: string[], choices: Choices, terms: Terms = new Map()) {
+export function split(items: string[], choices: Choices, terms: Terms = new Map(), wanted: Map<string, Much> = new Map()) {
   const offers = items.map((item) => {
     const all = [...choices].flatMap(([store, list]) => list.filter((c) => c.item === item).map((c) => ({ store, c })));
     const real = all.filter(({ c }) => c.match !== "substitute");
     const pool = real.length ? real : all;
     // Packs differ between stores, so the smaller one must not win.
-    const times = pool.map(({ c }) => timesTo(c, pool[0]!.c));
+    const times = pool.map(({ c }) => timesTo(c, wanted.get(item) ?? pool[0]!.c));
     const alike = times.every((t) => t !== undefined);
     return { item, pool: pool.map((o, i) => ({ ...o, price: alike ? exactCost(o.c) * times[i]! : exactCost(o.c) })) };
   });
-  const wanted = offers.filter((o) => o.pool.length);
+  const sold = offers.filter((o) => o.pool.length);
   const plans = groups([...choices.keys()]).flatMap((stores) => {
-    const taken = wanted.map(({ pool }) => pool.filter((o) => stores.includes(o.store)).toSorted((a, b) => a.price - b.price)[0]);
+    const taken = sold.map(({ pool }) => pool.filter((o) => stores.includes(o.store)).toSorted((a, b) => a.price - b.price)[0]);
     // A plan has to have all that can be bought at all.
     if (!taken.every((o) => o !== undefined)) return [];
     const parts = stores.flatMap((store) => {

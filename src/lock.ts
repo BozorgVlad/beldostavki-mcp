@@ -2,7 +2,6 @@ import { createServer, type Server } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Busy, NotAttempted } from "./errors.js";
 import { sessions } from "./session.js";
-import { createSnapshots } from "./snapshots.js";
 import type { StoreName } from "./stores/types.js";
 
 const RETRY_MS = 100;
@@ -49,10 +48,7 @@ export async function withLock<T>(store: StoreName, work: () => Promise<T>, { wa
  * Waits for a running change of the cart, so that one change never uses two accounts.
  * The login may be given up during that wait, so `wanted` is asked last.
  */
-export async function saveLogin(store: StoreName, login: string, wanted: () => boolean = () => true, { save = (value: string) => {
-  sessions[store].save(value);
-  createSnapshots().clear(store);
-}, name = store as string } = {}) {
+export async function saveLogin(store: StoreName, login: string, wanted: () => boolean = () => true, { save = sessions[store].save, name = store as string } = {}) {
   await withLock(store, async () => {
     if (wanted()) save(login);
   }, { waitMs: 60_000, name });

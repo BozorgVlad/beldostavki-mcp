@@ -5,6 +5,7 @@ import { setAddress, updateCart } from "./cart.js";
 import { MATCHES } from "./compare.js";
 import { type Failure, failure, ShopError } from "./errors.js";
 import type { LoginAttempt } from "./login/attempt.js";
+import { withLock } from "./lock.js";
 import { createPreferences, editRules } from "./preferences.js";
 import { createSnapshots, type Snapshot } from "./snapshots.js";
 import type { Edostavka } from "./stores/edostavka.js";
@@ -46,7 +47,7 @@ async function askOne<T extends object>(work: () => Promise<T>, failed: (result:
 
 export interface Shops extends Record<StoreName, Store> { edostavka: Edostavka; gippo: AddressStore; green: AddressStore }
 
-export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>) {
+export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>, lock = withLock) {
   /** Several stores in parallel. A failed one never hides the others. */
   async function askAll<T extends object>(names: StoreName[], work: (shop: Store, name: StoreName) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
     const stores = Object.fromEntries(
@@ -144,7 +145,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
           "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store: the server looks for it in the others. " +
           "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, with amounts that are alike, and call again with find false. " +
           "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
-          "compared has sums of stores for the items they share, by equal amounts: tell the user the result for the same goods and with substitutes apart, how each substitute differs, and what its name leaves open, such as raw or roasted. " +
+          "compared has sums of stores for the items they share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may be different amounts), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
           "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way to buy all with delivery, without substitutes and card prices. " +
           "For not_attempted repeat the same call, unless the store says stopped. approx sums change after weighing.",
         inputSchema: z.object({
@@ -201,7 +202,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         "If the cart already has goods that the user did not speak of, ask first whether to keep them; replace removes them. " +
         "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
         "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
-        "goodsTotal includes the otherItems that were not in this call. undo is the cart before this call: pass it as restore to bring that back.",
+        "goodsTotal includes the otherItems that were not in this call. undo is the cart before this call: pass it as restore to bring that back, which removes what was added since.",
       inputSchema: z.object({
         store,
         items: z
@@ -216,15 +217,10 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     ({ store: name, items, replace, restore }, ctx) =>
       askOne(
         async () => {
-          const snapshots = createSnapshots();
-          if (restore === undefined) {
-            if (!items.length && !replace) throw new ShopError("There is nothing to change: give items, replace or restore.");
-            return updateCart(name, shops[name], items, ctx.mcpReq.signal, { snapshots, replace: replace ? { keep: [] } : undefined });
-          }
-          if (items.length || replace) throw new ShopError("restore goes alone, without items and replace.");
-          const old = snapshots.read(name).find((s) => s.id === restore);
-          if (!old) throw new ShopError(`There is no earlier cart "${restore}" of ${name}. Call get_cart with earlier to see them. A new login forgets them.`);
-          return updateCart(name, shops[name], old.items, ctx.mcpReq.signal, { snapshots, replace: { keep: old.aside } });
+          const change = items.length > 0 || replace;
+          if (change && restore !== undefined) throw new ShopError("restore goes alone, without items and replace.");
+          if (!change && restore === undefined) throw new ShopError("There is nothing to change: give items, replace or restore.");
+          return updateCart(name, shops[name], items, ctx.mcpReq.signal, { lock, snapshots: createSnapshots(), replace, restore });
         },
         (result) => Boolean(result.problems) && !result.done.length && !result.problems?.some((p) => p.status === "adjusted"),
         updateText,
@@ -308,7 +304,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         inputSchema: z.object({ store: z.enum(withAddress), savedId: z.string().describe("id from saved in get_delivery_address") }),
         annotations: write,
       },
-      ({ store: name, savedId }, ctx) => askOne(() => setAddress(name, shops[name], savedId, ctx.mcpReq.signal)),
+      ({ store: name, savedId }, ctx) => askOne(() => setAddress(name, shops[name], savedId, ctx.mcpReq.signal, { lock })),
     );
   }
   return server;

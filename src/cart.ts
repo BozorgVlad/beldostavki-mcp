@@ -23,10 +23,12 @@ interface Options {
   lock?: typeof withLock;
   writeMs?: number;
   lookupMs?: number;
-  /** Everything that is not in the changes goes, except the ids in `keep`. */
-  replace?: { keep: string[] } | undefined;
+  /** Everything that is not in the changes goes. */
+  replace?: boolean | undefined;
   /** Where the cart is kept before it is changed. */
   snapshots?: Snapshots;
+  /** The id of an earlier cart, instead of changes. */
+  restore?: string | undefined;
 }
 
 const lineOf = (cart: Cart, id: string) => cart.items.find((i) => i.id === id);
@@ -61,9 +63,9 @@ function limitOf({ maxQuantity: max, step = 1 }: Product, wanted: number) {
  * Sets the amounts and reports what the cart really holds afterwards: stores answer "OK" to things they did not do.
  * Repeating the same call is safe, because it only writes what still differs.
  */
-export async function updateCart(name: StoreName, shop: Store, asked: Change[], signal: AbortSignal, { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots }: Options = {}) {
-  for (const { id } of asked) if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
-  if (new Set(asked.map((c) => c.id)).size < asked.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
+export async function updateCart(name: StoreName, shop: Store, given: Change[], signal: AbortSignal, { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots, restore }: Options = {}) {
+  for (const { id } of given) if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
+  if (new Set(given.map((c) => c.id)).size < given.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
   const writing = within(writeMs, signal);
   // Not tied to the call: a cancelled one still has to learn what it has changed.
   const checking = AbortSignal.timeout(CHECK_MS);
@@ -72,8 +74,14 @@ export async function updateCart(name: StoreName, shop: Store, asked: Change[], 
     const before = await shop.cart(writing, { delivery: false, beforeChange: true });
     if (before.addressRequired) throw new AddressRequired(before.note ?? `${LABEL[name]} needs a delivery address first.`);
 
-    const others = replace ? [...new Set([...before.items, ...(before.unavailable ?? [])].map((i) => i.id))].filter((id) => !asked.some((c) => c.id === id) && !replace.keep.includes(id)) : [];
-    const changes = [...asked, ...others.map((id) => ({ id, quantity: 0 }))];
+    // Looked up under the lock: a login that ended just before may be another account.
+    const old = restore === undefined ? undefined : snapshots?.read(name).find((s) => s.id === restore);
+    if (restore !== undefined && !old) throw new ShopError(`There is no earlier cart "${restore}" of ${name} for this login. Call get_cart with earlier to see them.`);
+    const asked = old?.items ?? given;
+    // What could not be put back is not removed either.
+    const stays = (id: string) => asked.some((c) => c.id === id) || old?.aside.some((s) => s.id === id);
+    const others = replace || old ? [...new Set([...before.items, ...(before.unavailable ?? [])].map((i) => i.id))].filter((id) => !stays(id)) : [];
+    const changes: Change[] = [...asked, ...others.map((id) => ({ id, quantity: 0 }))];
     const ids = changes.map((c) => c.id);
     const reasons = new Map<string, Failure>();
     /** Less than was asked for, because the store does not sell more at once. */
@@ -92,7 +100,8 @@ export async function updateCart(name: StoreName, shop: Store, asked: Change[], 
         const p = outcome.value;
         names.set(id, p.name);
         const most = limitOf(p, quantity);
-        const reason = p.bag ? BAGS : problem({ ...p, price: p.price ?? p.priceWithCard }, most);
+        // An amount that was in the cart before is allowed, whatever the step.
+        const reason = p.bag ? BAGS : problem({ ...p, price: p.price ?? p.priceWithCard, ...(old ? { step: most, minQuantity: most } : {}) }, most);
         if (reason) return void reasons.set(id, { status: "failed", reason });
         if (most < quantity) limits.set(id, most);
         if (lineOf(before, id)?.quantity !== most) amounts.push({ id, quantity: most, packKg: p.packKg });
@@ -115,7 +124,7 @@ export async function updateCart(name: StoreName, shop: Store, asked: Change[], 
       }
     };
     const toRemove = changes.filter((c) => !c.quantity && (lineOf(before, c.id) || asideOf(before, c.id))).map((c) => c.id);
-    if (amounts.length || toRemove.length) undo = snapshots?.save(name, before);
+    if (amounts.length || toRemove.length) undo = snapshots?.save(name, before, restore);
     if (amounts.length) await write(amounts.map((a) => a.id), !toRemove.length, () => shop.put(amounts, before, writing));
     if (toRemove.length) {
       // A failed swap must not lose the old product. An amount that the store has cut is good enough.
@@ -161,6 +170,7 @@ export async function updateCart(name: StoreName, shop: Store, asked: Change[], 
       done,
       problems: unlessEmpty(problems),
       otherChanges: unlessEmpty(changedLines(before, after, ids)),
+      notRestored: unlessEmpty((old?.aside ?? []).filter((s) => !lineOf(after, s.id) && !asideOf(after, s.id)).map((s) => s.name)),
       otherItems: after.items.filter((i) => !ids.includes(i.id)).length || undefined,
       unavailable: unlessEmpty([...after.items, ...(after.unavailable ?? [])].filter((i) => !ids.includes(i.id) && isOutOfStock(after, i.id)).map((i) => i.name)),
       goodsTotal: after.goodsTotal,

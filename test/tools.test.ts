@@ -4,12 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
-import { createServer } from "../src/server.js";
 import { STORES } from "../src/stores/types.js";
 
 // The remembered pairs of the user are not for tests.
 process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "beldostavki-tools-"));
 after(() => rmSync(process.env.HOME!, { recursive: true, force: true }));
+// After that, because the places of the logins are fixed when their file is loaded.
+const { createServer } = await import("../src/server.js");
+/** The real one is shared with the server that the user may be running. */
+const lock = ((_store: unknown, work: () => unknown) => work()) as any;
 
 const product = { id: "1", name: "Молоко", price: 2, byWeight: false, available: true, barcodes: ["4810000000000"] };
 /** Calls one tool of a server whose stores answer from memory. */
@@ -30,7 +33,7 @@ async function call(name: string, args: object, cart: Record<string, number> = {
   } as any;
   const attempt = { signIn: async (_: unknown, switching: boolean) => (asked.push(["signIn", switching]), "new") } as any;
   const [client, side] = InMemoryTransport.createLinkedPair();
-  await createServer([...STORES], { edostavka: shop, gippo: shop, green: shop }, { edostavka: attempt, gippo: attempt, green: attempt }).connect(side);
+  await createServer([...STORES], { edostavka: shop, gippo: shop, green: shop }, { edostavka: attempt, gippo: attempt, green: attempt }, lock).connect(side);
   const reply = (id: number) => new Promise<any>((resolve) => (client.onmessage = (m: any) => m.id === id && resolve(m.result)));
   await client.start();
   const ready = reply(1);
@@ -63,8 +66,9 @@ test("a cart can be replaced and brought back in a later call", async () => {
   const { text } = await call("get_cart", { stores: ["green"], earlier: true }, cart);
   assert.match(text, new RegExp(`^earlier:\nid\\|time\\|products\n${undo}\\|\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\|2$`, "m"));
   assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, cart)).text, /earlier/);
-  await call("update_cart", { store: "green", restore: undo }, cart);
+  const back = await call("update_cart", { store: "green", restore: undo }, cart);
   assert.deepEqual(cart, { 1: 2, 2: 5 });
+  assert.match(back.text, /^removed: 3 Молоко$/m);
   // Of another store, together with items, and nothing at all.
   for (const args of [{ store: "gippo", restore: undo }, { store: "green", restore: undo, items: [{ id: "1", quantity: 1 }] }, { store: "green", restore: undo, replace: true }, { store: "green" }]) {
     assert.ok((await call("update_cart", args, cart)).isError, JSON.stringify(args));

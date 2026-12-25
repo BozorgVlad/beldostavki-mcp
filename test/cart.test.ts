@@ -4,6 +4,7 @@ import { PRICING_MS } from "../src/basket.js";
 import { type Change, CHECK_MS, LOOKUP_MS, setAddress, updateCart, WRITE_MS } from "../src/cart.js";
 import { Blocked, LoginRequired, NotAttempted, ShopError, Unreachable } from "../src/errors.js";
 import { READ_MS, SIGNED_IN_MS } from "../src/server.js";
+import type { Snapshot } from "../src/snapshots.js";
 import { each, together } from "../src/stores/shared.js";
 import { REQUEST_MS } from "../src/stores/site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Product } from "../src/stores/types.js";
@@ -400,7 +401,7 @@ test("every call ends within a minute", () => {
 
 const memorySnapshots = () => {
   const saved: Cart[] = [];
-  return { saved, snapshots: { read: () => [], save: (_: unknown, cart: Cart) => `id${saved.push(cart)}`, clear: () => {} } };
+  return { saved, snapshots: { read: () => [], save: (_: unknown, cart: Cart) => `id${saved.push(cart)}` } };
 };
 
 test("the cart is kept before a change, and only a real change offers undo", async () => {
@@ -417,14 +418,42 @@ test("the cart is kept before a change, and only a real change offers undo", asy
 
 test("replace removes everything else, but not before the new goods are in", async () => {
   const fake = fakeStore({ cart: { bread: 1, eggs: 2 }, aside: ["gone"], bags: { bag: 1 } });
-  const r = await update(fake, { milk: 1 }, { replace: { keep: [] } });
+  const r = await update(fake, { milk: 1 }, { replace: true });
   assert.deepEqual([[...fake.cart], fake.aside, fake.writes()], [[["milk", 1]], [], ["put milk 1", "remove bread,eggs,gone"]]);
   assert.deepEqual([r.done.map((d: any) => d.id), r.problems, r.otherItems], [["milk", "bread", "eggs", "gone"], undefined, undefined]);
   const failed = fakeStore({ cart: { bread: 1 } });
-  assert.deepEqual(statuses(await update(failed, { gone: 1 }, { replace: { keep: [] } })), [["gone", "failed", 0], ["bread", "not_attempted", 1]]);
+  assert.deepEqual(statuses(await update(failed, { gone: 1 }, { replace: true })), [["gone", "failed", 0], ["bread", "not_attempted", 1]]);
   assert.deepEqual([...failed.cart], [["bread", 1]]);
-  const kept = fakeStore({ cart: { bread: 1 }, aside: ["gone"] });
-  await update(kept, {}, { replace: { keep: ["gone"] } });
-  assert.deepEqual([[...kept.cart], kept.aside], [[], ["gone"]]);
-  assert.deepEqual((await update(fakeStore({ cart: {} }), {}, { replace: { keep: [] } })).done, []);
+  assert.deepEqual((await update(fakeStore({ cart: {} }), {}, { replace: true })).done, []);
+});
+
+const earlier = (items: Record<string, number>, aside: string[] = []): Snapshot => ({
+  id: "old", time: "", items: list(items).map((i) => ({ ...i, name: `Product ${i.id}` })), aside: aside.map((id) => ({ id, name: `Product ${id}` })),
+});
+const kept = (snapshot: Snapshot) => ({ read: () => [snapshot], save: () => "new" });
+
+test("an earlier cart comes back: what was added since goes, what could not be saved stays", async () => {
+  const fake = fakeStore({ cart: { milk: 1, loose: 3, few: 1 }, aside: ["gone"] });
+  const snapshots = kept(earlier({ bread: 2, few: 1 }, ["loose", "gone", "eggs"]));
+  // Saving the cart of now must not push out the one that is wanted.
+  const save = mock.method(snapshots, "save");
+  const r = await update(fake, {}, { restore: "old", snapshots });
+  assert.equal((save.mock.calls[0]!.arguments as unknown[])[2], "old");
+  assert.deepEqual([[...fake.cart], fake.aside], [[["loose", 3], ["few", 1], ["bread", 2]], ["gone"]]);
+  // One that is no longer in the cart cannot be put back, and the user has to hear of it.
+  assert.deepEqual([r.notRestored, r.undo, r.done.map((d: any) => d.id)], [["Product eggs"], "new", ["bread", "few", "milk"]]);
+});
+
+test("an amount that was in the cart comes back, whatever the step", async () => {
+  const fake = fakeStore({ cart: {} });
+  await update(fake, {}, { restore: "old", snapshots: kept(earlier({ box: 3, bananas: 2.5 })) });
+  assert.deepEqual([...fake.cart], [["box", 3], ["bananas", 2.5]]);
+});
+
+test("the earlier cart is looked up under the lock, when the login can no longer change", async () => {
+  const fake = fakeStore({ cart: { bread: 1 } });
+  let saved = [earlier({ milk: 1 })];
+  const switching: Lock = (_store, work) => ((saved = []), work());
+  await assert.rejects(update(fake, {}, { restore: "old", snapshots: { read: () => saved, save: () => "new" }, lock: switching }), /no earlier cart "old" of green for this login/);
+  assert.deepEqual(fake.writes(), []);
 });

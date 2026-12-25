@@ -30,7 +30,7 @@ interface Side {
   /** The store blocked us or went silent: it gets no more requests in this call. */
   stopped?: Unreachable | undefined;
   lines: Choice[];
-  unavailable: object[];
+  unavailable: { item: string; id: string; name?: string; source?: Source | undefined; reason: string }[];
   failed: object[];
   notPicked: NotPicked[];
 }
@@ -118,9 +118,9 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
     });
 
   /** The found product takes over what the agent said about the picked one. */
-  const accept = (found: { want: Wanted; reference: Reference }[], outcomes: Outcome<Product | undefined>[], source: Source) => {
+  const accept = (found: { want: Wanted; reference: Reference; times?: number | undefined }[], outcomes: Outcome<Product | undefined>[], source: Source) => {
     const done = new Set<Wanted>();
-    found.forEach(({ want, reference }, i) => {
+    found.forEach(({ want, reference, times }, i) => {
       const { match, product: picked } = reference;
       const outcome = outcomes[i]!;
       if ("error" in outcome) {
@@ -130,30 +130,32 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
       }
       const product = outcome.value;
       if (!product) return;
-      const approved = source === "approved";
+      const approved = times !== undefined;
       // A code may belong to weighed goods, and joined pairs may have brought a wrong product.
       if (!approved && (product.byWeight !== picked.byWeight || (source === "remembered" && !mayBeSame(picked, product)))) return;
       // The same goods in the same packs need the same number of them.
-      const quantity = approved || product.byWeight ? sameAmount(product, reference) : reference.quantity;
+      const quantity = approved ? Math.max(1, Math.round(reference.quantity * times)) : product.byWeight ? sameAmount(product, reference) : reference.quantity;
       if (quantity === undefined) return;
-      place(side, { item: want.item, product, quantity, match: approved ? "substitute" : match, source });
-      done.add(want);
+      const choice: Choice = { item: want.item, product, quantity, match: approved ? "substitute" : match, source };
+      // Two ways may lead to the same product. One that cannot be ordered is told, and something else is looked for.
+      if (!side.unavailable.some((u) => u.item === want.item && u.id === product.id)) place(side, choice);
+      if (!problem(product, quantity)) done.add(want);
     });
     wanted = wanted.filter((w) => !done.has(w));
   };
 
   /** Prices the products that are known to go with the wanted ones. */
-  const fromMemory = async (source: "remembered" | "approved", idFor: (reference: Reference) => string | undefined) => {
+  const fromMemory = async (source: "remembered" | "approved", find: (reference: Reference) => { id: string | undefined; times?: number } | undefined) => {
     const found = wanted.flatMap((want) => {
       for (const reference of want.references) {
-        const id = idFor(reference);
-        if (id && shop.isId(id)) return [{ want, reference, id }];
+        const { id, times } = find(reference) ?? {};
+        if (id && shop.isId(id)) return [{ want, reference, id, times }];
       }
       return [];
     });
     if (found.length) accept(found, await ask(side, found.length, async () => (await shop.products(found.map((p) => p.id), signal)).products), source);
   };
-  await fromMemory("remembered", (r) => remembered.same.find((same) => same[r.store] === r.id)?.[store]);
+  await fromMemory("remembered", (r) => ({ id: remembered.same.find((same) => same[r.store] === r.id && same[store])?.[store] }));
 
   if (shop.byBarcode) {
     const coded = await withBarcodes(wanted, sides, signal);
@@ -161,7 +163,10 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
   }
 
   // The same goods come first, so this is only for what the store does not have.
-  await fromMemory("approved", (r) => remembered.substitutes.find((s) => s.store === r.store && s.id === r.id && s.take === store)?.takeId);
+  await fromMemory("approved", (r) => {
+    const s = remembered.substitutes.find((s) => s.store === r.store && s.id === r.id && s.take === store);
+    return s && { id: s.takeId, times: s.times };
+  });
 
   const searches = wanted.flatMap((want) => {
     // One with a brand says more, and the exact picks come first.
@@ -216,12 +221,13 @@ function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
   });
 }
 
+const canApprove = (p: StorePick, known: Map<StorePick, Product>) => p.match !== "exact" && known.has(p);
 /** Keeps or forgets the substitutes of the items where the user has decided. */
 function decided(items: Item[], known: Map<StorePick, Product>, saved: Substitute[]): Substitute[] {
   return items.reduce((all, { picks, approved }) => {
     if (approved === undefined) return all;
     const wanted = picks.filter((p) => p.match === "exact");
-    const fresh = !approved ? [] : wanted.flatMap(({ store, id }) => picks.flatMap((p) => (p.match !== "exact" && known.has(p) ? [{ store, id, take: p.store, takeId: p.id }] : [])));
+    const fresh = !approved ? [] : wanted.flatMap(({ store, id, quantity }) => picks.flatMap((p) => (canApprove(p, known) ? [{ store, id, take: p.store, takeId: p.id, times: p.quantity / quantity }] : [])));
     return [...all.filter((s) => !wanted.some((w) => w.store === s.store && w.id === s.id) || (approved && !fresh.some((f) => f.store === s.store && f.id === s.id && f.take === s.take))), ...fresh];
   }, saved);
 }
@@ -229,8 +235,9 @@ function decided(items: Item[], known: Map<StorePick, Product>, saved: Substitut
 /** The product that each item was made from: the first exact pick, or else the first one that could be read. */
 const wantedOf = (items: Item[], known: Map<StorePick, Product>) =>
   new Map(items.flatMap(({ name, picks }): [string, Much][] => {
-    const read = picks.filter((p) => known.has(p));
-    const pick = read.find((p) => p.match === "exact") ?? read[0];
+    // Without the exact one nobody knows what a substitute is compared with.
+    const exact = picks.filter((p) => p.match === "exact");
+    const pick = (exact.length ? exact : picks).find((p) => known.has(p));
     return pick ? [[name, { product: known.get(pick)!, quantity: pick.quantity }]] : [];
   }));
 
@@ -260,7 +267,8 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
   const remembered = { same: memory.read(), substitutes: preferences.read().substitutes };
   await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal, find)));
   memory.add(confirmed(items, known));
-  let notSaved: string | undefined;
+  const useless = items.filter(({ picks, approved }) => approved && !picks.some((p) => canApprove(p, known))).map((i) => i.name);
+  let notSaved = useless.length ? `No substitute was picked, or it could not be read, for: ${useless.join("; ")}.` : undefined;
   if (items.some((i) => i.approved !== undefined)) {
     try {
       preferences.change((saved) => ({ ...saved, substitutes: decided(items, known, saved.substitutes) }));
@@ -295,7 +303,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
           : side,
       ]),
     ),
-    ...(choices.size > 1 ? { compared: compared(names, choices, wanted), split: split(names, choices, terms) } : {}),
+    ...(choices.size > 1 ? { compared: compared(names, choices, wanted), split: split(names, choices, terms, wanted) } : {}),
     notSaved,
   };
 }

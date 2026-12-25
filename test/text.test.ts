@@ -40,7 +40,7 @@ test("a changed cart names what is in it, and only the ids of the rest", () => {
 done:
 id|name|quantity|sum
 a|Соль|1|1.2
-removed: b
+removed: b Мыло
 problems:
 id|status|reason
 c|failed|out of stock

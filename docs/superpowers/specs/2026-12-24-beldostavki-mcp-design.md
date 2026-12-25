@@ -158,7 +158,7 @@ For each store:
 
 For the whole call:
 
-- `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper;
+- `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper. `amountsUnknown` names the items where they are not;
 - `split`: the cheapest way to buy the list, with delivery and minimum orders. Every group of stores that has all the items is tried; at equal prices the smaller one wins. Picks marked `substitute` are ignored unless nothing else exists. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown` and counted as free. Nothing is moved between stores only to reach a free delivery.
 
 Bags are never part of goods totals.
@@ -169,10 +169,10 @@ If an item has no pick in one of the requested `stores`, the server looks for th
 
 1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
 2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
-3. **Approved substitute.** The user agreed to it before. Marked `source: "approved"` and `match: "substitute"`, with as many packs as come closest to the wanted amount.
+3. **Approved substitute.** The user agreed to it before. Marked `source: "approved"` and `match: "substitute"`, with as many packs for one wanted product as the user approved.
 4. **Candidates by attributes.** One search in the target store, filtered by brand, size and percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
 
-The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. A remembered product sold by weight gets as many packs as come closest to the wanted weight.
+A found product that cannot be ordered is listed in `unavailable`, and the search goes on. The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. A remembered product sold by weight gets as many packs as come closest to the wanted weight.
 
 **Barcode rules**
 
@@ -234,7 +234,7 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - `replace` also removes everything that is not in `items`, in the same order: first the new goods, then the removals.
-- Before a cart is changed it is kept in `~/.beldostavki-mcp/carts-<store>.json`, the last ten for each store. The answer gives the id in `undo`, and `get_cart` with `earlier` lists them. `restore` sets the cart to one of them. Goods that were out of stock then are not removed. If the cart cannot be kept, the change goes on and the answer has no `undo`. A new login forgets the carts of that store, because it may be another account.
+- Before a cart is changed it is kept in `~/.beldostavki-mcp/carts-<store>.json`, the last ten for each store. The answer gives the id in `undo`, and `get_cart` with `earlier` lists them. `restore` sets the cart to one of them. Everything that was added since is removed, and named. Lines that were out of stock or had no known quantity cannot be put back: they are not removed, and `notRestored` names those that are gone. An earlier cart is looked up under the lock and only for the login it was kept with, of which the file holds a short hash. The cart being restored is not pushed out by the new one, and a call that changes nothing adds none. If the cart cannot be kept, the change goes on and the answer has no `undo`.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
 - Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. A product that got in with another amount is `adjusted`, also when the time ended before its amount was set. If a request got no answer it stays `unknown`, because the amount may still change.
 - Edostavka's delivery terms need two more requests, so they are left out when nothing was written or a removal was held back.

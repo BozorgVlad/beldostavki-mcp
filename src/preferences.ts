@@ -7,7 +7,14 @@ import { clean } from "./stores/shared.js";
 import { STORES, type StoreName } from "./stores/types.js";
 
 /** The user agreed to get `takeId` in the store `take` when they want `id` of `store`. Not true the other way round. */
-export interface Substitute { store: StoreName; id: string; take: StoreName; takeId: string }
+export interface Substitute {
+  store: StoreName;
+  id: string;
+  take: StoreName;
+  takeId: string;
+  /** How many of it for one of the wanted product. */
+  times: number;
+}
 export interface Saved { rules: string[]; substitutes: Substitute[] }
 export interface Preferences {
   /** Never fails: a comparison is worth more than what is remembered for it. */
@@ -32,7 +39,7 @@ export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "pr
     return {
       rules: list(saved?.rules).flatMap((rule) => (typeof rule === "string" ? (clean(rule, 200) ?? []) : [])).slice(0, MAX_RULES),
       substitutes: list(saved?.substitutes).flatMap((s) =>
-        isStore(s?.store) && isStore(s.take) && typeof s.id === "string" && typeof s.takeId === "string" ? [{ store: s.store, id: s.id, take: s.take, takeId: s.takeId }] : [],
+        isStore(s?.store) && isStore(s.take) && typeof s.id === "string" && typeof s.takeId === "string" && s.times > 0 ? [{ store: s.store, id: s.id, take: s.take, takeId: s.takeId, times: Number(s.times) }] : [],
       ),
     };
   };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, mock, test } from "node:test";
@@ -13,11 +13,11 @@ const cart = (quantity: number | undefined, extra: Partial<Cart> = {}): Cart => 
 
 test("preferences survive a restart, and a damaged file gives what is sound in it", () => {
   const file = join(dir, "new", "preferences.json");
-  const substitute = { store: "gippo", id: "a", take: "green", takeId: "1" } as const;
+  const substitute = { store: "gippo", id: "a", take: "green", takeId: "1", times: 2.5 } as const;
   assert.deepEqual(createPreferences(file).read(), { rules: [], substitutes: [] });
   createPreferences(file).change((saved) => ({ rules: [...saved.rules, "без сахара"], substitutes: [substitute] }));
   assert.deepEqual(createPreferences(file).read(), { rules: ["без сахара"], substitutes: [substitute] });
-  writeFileSync(file, JSON.stringify({ rules: [5, "ок"], substitutes: [null, { ...substitute, take: "other" }, substitute] }));
+  writeFileSync(file, JSON.stringify({ rules: [5, "ок"], substitutes: [null, { ...substitute, take: "other" }, { ...substitute, times: 0 }, substitute] }));
   assert.deepEqual(createPreferences(file).read(), { rules: ["ок"], substitutes: [substitute] });
   for (const damaged of ["{", "null", "[]"]) {
     writeFileSync(file, damaged);
@@ -41,21 +41,44 @@ test("rules are added once and removed only by their text", () => {
   assert.throws(() => editRules(Array.from({ length: MAX_RULES }, (_, i) => `rule ${i}`), ["one more"], []), /30 rules at most/);
 });
 
-test("the last ten carts of each store are kept until a new login", () => {
-  const snapshots = createSnapshots(join(dir, "carts"));
+test("the last carts of each store are kept, and only for the same login", () => {
+  let login = "one";
+  const snapshots = createSnapshots(join(dir, "carts"), () => login);
   let now = Date.parse("2026-12-25T10:00:00Z");
   const clock = mock.method(Date, "now", () => (now += 1));
   assert.deepEqual(snapshots.read("green"), []);
   const id = snapshots.save("green", cart(2, { goodsTotal: 3, unavailable: [{ id: "9", name: "Чай" }] }));
   const [saved] = snapshots.read("green");
   assert.match(saved!.time, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
-  assert.deepEqual({ ...saved, time: "" }, { id, time: "", goodsTotal: 3, items: [{ id: "1", name: "Соль", quantity: 2 }], aside: ["9"] });
-  for (let i = 0; i < 10; i++) snapshots.save("green", cart(undefined));
+  assert.deepEqual({ ...saved, time: "" }, { id, time: "", goodsTotal: 3, items: [{ id: "1", name: "Соль", quantity: 2 }], aside: [{ id: "9", name: "Чай" }] });
+  const ids = () => snapshots.read("green").map((s) => s.id);
+  // The same cart again is not another one.
+  assert.equal(snapshots.save("green", cart(2, { unavailable: [{ id: "9", name: "Чай" }] })), id);
+  for (let i = 3; i < 13; i++) snapshots.save("green", cart(i), id);
+  // The one that is being brought back stays, next to the last ten.
+  assert.deepEqual([ids().length, ids()[0]], [11, id]);
+  snapshots.save("green", cart(13));
+  assert.deepEqual([ids().length, ids().includes(id!)], [10, false]);
   clock.mock.restore();
-  assert.deepEqual([snapshots.read("green").length, snapshots.read("green").some((s) => s.id === id), snapshots.read("green")[0]!.items], [10, false, []]);
-  snapshots.save("gippo", cart(1));
-  snapshots.clear("green");
-  snapshots.clear("green");
-  assert.deepEqual([snapshots.read("green"), snapshots.read("gippo").length], [[], 1]);
-  assert.ok(existsSync(join(dir, "carts", "carts-gippo.json")));
+  // Without a quantity, or out of stock, a line cannot be put back, but it must not be taken for a new one.
+  snapshots.save("gippo", { cartUrl: "", items: [{ id: "1", name: "Сыр" }, { id: "2", name: "Чай", quantity: 1, available: false }, { id: "3", name: "Соль", quantity: 1 }] });
+  assert.deepEqual([snapshots.read("gippo")[0]!.items.map((i) => i.id), snapshots.read("gippo")[0]!.aside.map((i) => i.id)], [["3"], ["1", "2"]]);
+  login = "two";
+  assert.deepEqual(snapshots.read("green"), []);
+  login = "one";
+  assert.equal(ids().length, 10);
+  login = "two";
+  snapshots.save("green", cart(1));
+  login = "one";
+  assert.deepEqual(ids(), []);
+  assert.doesNotMatch(readFileSync(join(dir, "carts", "carts-green.json"), "utf8"), /"login"/);
+});
+
+test("carts that cannot be read are not written over", () => {
+  const log = mock.method(console, "error", () => {});
+  mkdirSync(join(dir, "locked", "carts-green.json"), { recursive: true });
+  const snapshots = createSnapshots(join(dir, "locked"), () => "one");
+  assert.deepEqual([snapshots.read("green"), snapshots.save("green", cart(1))], [[], undefined]);
+  log.mock.restore();
+  assert.equal(log.mock.callCount(), 2);
 });

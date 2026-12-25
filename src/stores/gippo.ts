@@ -271,7 +271,7 @@ export class Gippo implements AddressStore {
       // The site counts the bags in.
       goodsTotal: data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0)),
       siteTotal: data.total,
-      delivery: data.address ? { price: data.delivery_cost, freeFrom } : null,
+      delivery: data.address ? { price: data.delivery_cost, freeFrom: freeFrom || undefined } : null,
       cartUrl: CART_URL,
       addressRequired: data.market ? undefined : true,
       note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
@@ -303,7 +303,7 @@ export class Gippo implements AddressStore {
     // `delivery_cost` is for the current cart. Zero may only mean that this cart is large enough.
     // ponytail: orders above 20 kg cost more, but weights are not known for every product.
     const price = regular_delivery_cost ?? (data.delivery_cost || undefined);
-    return data.address && (price || freeFrom) ? { price, freeFrom } : null;
+    return data.address && (price || freeFrom) ? { price, freeFrom: freeFrom || undefined } : null;
   }
 
   async #addresses(signal?: AbortSignal) {

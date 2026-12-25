@@ -51,12 +51,14 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
   const waiting = problems.filter((p) => p.status === "not_attempted");
   const reasons = [...new Set(waiting.map((p) => p.reason))];
   const { store, ...totals } = rest as Fields;
+  /** The agent may have never seen what was removed because it was not in the list. */
+  const named = ({ id, name }: { id: string; name?: string | undefined }) => [id, name].filter(Boolean).join(" ");
   return asText({
     store,
     done: orNothing(done.filter((d) => d.quantity)),
-    removed: orNothing(done.filter((d) => !d.quantity).map((d) => d.id)),
+    removed: orNothing(done.filter((d) => !d.quantity).map(named)),
     problems: orNothing(problems.filter((p) => p.status !== "not_attempted")),
-    not_attempted: orNothing(reasons.map((reason) => ({ reason, ids: waiting.filter((p) => p.reason === reason).map((p) => p.id).join(" ") }))),
+    not_attempted: orNothing(reasons.map((reason) => ({ reason, ids: waiting.filter((p) => p.reason === reason).map((p) => (p.requested ? p.id : named(p))).join(waiting.some((p) => !p.requested) ? ", " : " ") }))),
     ...totals,
   });
 }

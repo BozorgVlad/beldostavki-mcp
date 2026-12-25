@@ -63,7 +63,7 @@ Pairs that the agent marks as exactly the same product are kept in `~/.beldostav
 
 The agent sends the final quantity of each product: pieces, or packs for goods sold by weight. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
 
-The last ten carts of each store are kept on your computer before a change, until you sign in there again. Ask the agent to undo a change or to bring an earlier cart back.
+The last ten carts of each store are kept on your computer before a change, and can be brought back while you stay signed in. Ask the agent to undo a change or to bring an earlier cart back.
 
 Your rules and approved substitutes are in `~/.beldostavki-mcp/preferences.json`. All clients on this computer share them.
 

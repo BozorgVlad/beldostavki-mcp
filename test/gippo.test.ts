@@ -245,6 +245,11 @@ test("delivery terms do not show the free delivery of another cart as the price"
   assert.deepEqual(await free.shop.delivery(), { price: undefined, freeFrom: 60 });
   const known = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60, regular_delivery_cost: 5 }) : undefined) });
   assert.deepEqual(await known.shop.delivery(), { price: 5, freeFrom: 60 });
+  // No level is not a level of zero, or every delivery would be free.
+  for (const level of [null, 0]) {
+    const none = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 5 }, current_free_delivery_min_total: level }) : undefined) });
+    assert.deepEqual([await none.shop.delivery(), (await none.shop.cart()).delivery], [{ price: 5, freeFrom: undefined }, { price: 5, freeFrom: undefined }]);
+  }
 });
 
 test("a product is found by barcode only if the code is equal", async () => {
