@@ -8,8 +8,8 @@ const COUNT = String.raw`(\d+)\s*(?:пак|пир|шт)[а-яё]*\.?`;
 /** Where a number of its own starts: not inside another one, nor the end of "№5" or "3 в 1". */
 const START = String.raw`(?<!\d|\d[.,]|№\s*|\d\s*в\s*)`;
 const RANGE = new RegExp(String.raw`${START}${NUMBER}\s*-\s*${NUMBER}\s*${UNIT}`, "g");
-/** "1 500 г" may be 1.5 kg, or 500 g after some other number. "1.500 г" is hardly a gram and a half. */
-const THOUSANDS = new RegExp(String.raw`(?:${START}\d{1,3}(?:\s+\d{3})+\s*|\d[.,]\d{3}\s*(?=г|мл))${UNIT}`);
+/** "1 500 г" may be 1.5 kg, or 500 g after some other number. "1.500 г" is hardly a gram and a half. The end of a code or a grade, as in "41/50 330 г", is no such number, but "6х1 500 мл" has one. */
+const THOUSANDS = new RegExp(String.raw`(?:${START}(?<![a-wyzа-фц-яё/-])\d{1,3}(?:\s+\d{3})+\s*|\d[.,]\d{3}\s*(?=г|мл))${UNIT}`);
 const number = (s: string) => Number(s.replace(",", "."));
 
 function toSize(count: string, amount: string, unit: string): Size {

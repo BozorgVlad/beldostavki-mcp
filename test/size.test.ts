@@ -59,3 +59,9 @@ test("a number that may be thousands has no size, and no size is zero", () => {
   for (const name of ["Сахар 1 000 г", "Сахар 1\u00a0000 г", "Сахар 1\u202f000\u00a0г", "Мука 1 500 г", "Вода 1 250 мл", "Мука №1 1 000 г", "Вода 6х1 500 мл", "Сахар 1.000 г", "Мука 1,500 г", "Сахар1 000 г", "Сахар №1 000 г", "Сахар 0 г"]) assert.equal(parseSize(name), undefined, name);
   for (const name of ["Молоко 2,5% 900 г", "Молоко 2,5 900 г", "Кофе 2в1 900 г", "Мёд 2025 900 г", "Мука №15 900 г", "Мука 0.900 кг"]) assert.deepEqual(parseSize(name), g(900), name);
 });
+
+test("the end of a code or a grade does not make a size unclear", () => {
+  const names = ["Креветки Vici в/м 41/50 330г", "Креветка зам 26/30 500г", "Чай чёрный листовой BOP1 100г", "Сахар белый кристаллич ТС2 250 г", "Мука М54-28 500 г"];
+  assert.deepEqual(names.map((name) => parseSize(name)?.amount), [330, 500, 100, 250, 500]);
+  assert.equal(parseSize("Мука 1 500 г"), undefined);
+});

@@ -116,7 +116,7 @@ A pack can be a range: "2.5 - 2.6 кг", "0,8-1,5кг". Stores compute the sum f
 
 Money is calculated in whole kopecks. A product sold by weight with no known step is shown but cannot be added to the cart.
 
-The price per kilogram or litre comes from the store. If the store gives none, the server computes it only when the size is clear. Litres are never converted to kilograms. Gross weight (`grossKg`) is never used for this. An unclear size yields no unit price rather than a guess: `300г/170г`, a range such as `300-400 г` or `1-1,5 л`, or a number that may be thousands, such as `1 500 г`. Only after `№5` or `3 в 1` is the next number known to be a size of its own.
+The price per kilogram or litre comes from the store. If the store gives none, the server computes it only when the size is clear. Litres are never converted to kilograms. Gross weight (`grossKg`) is never used for this. An unclear size yields no unit price rather than a guess: `300г/170г`, a range such as `300-400 г` or `1-1,5 л`, or a number that may be thousands, such as `1 500 г`. Only after `№5`, `3 в 1` or the end of a code, such as `41/50 330 г`, is the next number known to be a size of its own.
 
 ## compare_basket
 
