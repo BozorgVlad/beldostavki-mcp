@@ -4,7 +4,7 @@ Date: 2026-12-24. Status: approved by the user.
 
 ## Goal
 
-Today there are three separate MCP servers: Edostavka (Evroopt's online store), Gippo and Green. Together they expose 22 tools that share names but differ in units, ids and response formats. We want one server that lets an agent:
+There were three separate MCP servers: Edostavka (Evroopt's online store), Gippo and Green, with 22 tools that shared names but differed in units, ids and response formats. This one server replaces them and lets an agent:
 
 - search all stores at once, or only the ones the user named;
 - fill the cart of one chosen store;
@@ -326,17 +326,12 @@ Saved logins stay where they are (`~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/
 
 ## Testing
 
-- The current 90 tests are ported and adapted to the new format.
-- New tests cover quantity conversion for each store, size parsing, the field set and response size, a sort the store does not support, partial failure, `--stores`, the lock between two processes, a write that lands after a timeout, a cart line lost to another writer, the time budget, a blocked site, logins staying with their own store, and `compare_basket` (missing items, a failed store, unknown delivery, card prices, weight ranges, split), and matching (equal and unequal barcodes, brands in two alphabets, multipacks, candidates never counted in totals, remembered pairs).
+- The tests cover quantity conversion for each store, size parsing, the field set and response size, a sort the store does not support, partial failure, `--stores`, the lock between two processes, a write that lands after a timeout, a cart line lost to another writer, the time budget, a blocked site, logins staying with their own store, and `compare_basket` (missing items, a failed store, unknown delivery, card prices, weight ranges, split), and matching (equal and unequal barcodes, brands in two alphabets, multipacks, candidates never counted in totals, remembered pairs).
 - About 20 real requests run on the old servers and the new one: was the right store and product chosen, and how many calls and tokens did it take. Real carts are changed only with the user's consent.
 
-## Switching over
+## The old servers
 
-1. Connect the new server in Claude, Pi and T3 with `--stores gippo,green`, and disconnect the old Gippo and Green servers there. Keep the old Edostavka server connected.
-2. After the new server's Edostavka adapter passes the same live check, remove `--stores` and disconnect the old Edostavka server.
-3. Keep the three old repositories as they are. They are not archived, and any of them can still be connected separately.
-
-Do not connect an old server and the new one to the same store at the same time: the old one ignores the lock.
+The three old repositories stay as they are, and any of them can still be connected separately. Do not connect an old server and this one to the same store at the same time: the old one ignores the lock.
 
 ## Out of scope for version 1
 

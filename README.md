@@ -73,5 +73,8 @@ Edostavka sometimes shows a browser check or limits requests. The server then le
 ## Development
 
 ```bash
-npm test
+npm test       # builds into dist-test and leaves dist alone
+npm run build  # builds dist, which the clients start from
 ```
+
+The [design](docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md) has the rules the server follows and a table of the source files. The plans it was built from are in the git history only.

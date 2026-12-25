@@ -7,8 +7,8 @@
   "type": "module",
   "bin": { "beldostavki-mcp": "dist/src/index.js" },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "test": "npm run build && node --test dist/test/*.test.js"
+    "build": "tsc --noEmit && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "test": "node -e \"fs.rmSync('dist-test', { recursive: true, force: true })\" && tsc --outDir dist-test && node --test dist-test/test/*.test.js"
   },
   "engines": { "node": ">=22" },
   "dependencies": {
