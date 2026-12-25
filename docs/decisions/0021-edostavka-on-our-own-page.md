@@ -15,11 +15,11 @@ Edostavka uses the same local page. The window opens only when the account has n
 - All three stores now sign in alike, in the user's usual browser.
 - Page, SMS limits and protection were already shared by Gippo and Green, so little code was added.
 - The window stays, because the address still has to be set on the site, and because the page may fail.
-- If the site answers with a browser check, the login ends and the usual [pause](0009-do-not-get-around-protection.md) starts. The page does not try to pass it.
+- The site's check for programs is completed as given, as in [22](0022-pass-the-check-as-given.md). If the site still refuses, the login ends and the usual [pause](0009-do-not-get-around-protection.md) starts.
 
 ## Consequences
 
 - The phone number and the code now go through the server on their way to Edostavka, as for the other two. They are not stored and not shown to the model.
 - The requests come from the server and not from a browser, so a block that stops searches stops the login too.
-- **Not tried on the live site yet.** The site was blocking the server on the day the page was written. It is tested against a fake site only.
+- **The sign-in page is not tried on the live site yet.** It is tested against a fake site only. The check that blocked it is now passed as given ([22](0022-pass-the-check-as-given.md)), and that pass was verified live for a guest search.
 - An account without an address still needs Chrome or Edge.

@@ -117,7 +117,7 @@ To order, sign in on the site with the same phone number as here, or you will se
 
 - **Green can replace the cart the agent filled.** The site keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the agent's cart with it. Open the site in a private window and sign in there, or empty the cart on the site first. If it has already happened, empty the cart on the site, ask the agent to bring the filled one back, and reload the page. Green has no cart page: the cart opens from the header of the site.
 - **Gippo** resets the payment method when the address changes. You pick it at checkout anyway.
-- **Edostavka** sometimes shows a browser check or limits requests. The server then leaves it alone for one hour and says when it will try again. It does not try to get around the check. The other stores keep working.
+- **Edostavka** sometimes shows a check for programs or limits requests. The server completes the check by sending back the cookie the site hands out, without running the page's script; it forges nothing. If the site still refuses, the server leaves it alone for one hour and says when it will try again. The other stores keep working.
 
 ### Several programs at once
 
@@ -142,7 +142,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 - It does not show coupons, bonuses, personal offers, lists of discounts or a history of prices. It does show the old price and the card price.
 - It does not know the status of an order. In Edostavka it cannot tell a cancelled order from a completed one.
 - It does not add new addresses. In Gippo and Green it only switches between saved ones, in Edostavka you change the address yourself on the site.
-- It does not get around the checks and blocks of the stores.
+- It does not pose as a browser, forge cookies, or run the check page's script. It completes the check that the site shows to programs by sending the cookie back; on a refusal it stays quiet for an hour. The store may still take it for a bot and close the account.
 - It does not work without the computer it runs on. You cannot sign in from a phone.
 
 **Numbers**

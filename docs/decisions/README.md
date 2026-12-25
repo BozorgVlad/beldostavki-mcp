@@ -12,7 +12,7 @@ Why this server is the way it is. Each file records one decision: the situation,
 | [6](0006-english-code-russian-readme.md) | English inside, Russian for the user | 2026-12-24 | accepted |
 | [7](0007-end-within-a-minute.md) | End every call within a minute, and say what was not done | 2026-12-24 | accepted |
 | [8](0008-lock-between-processes.md) | A lock between processes through a Windows pipe | 2026-12-24 | accepted |
-| [9](0009-do-not-get-around-protection.md) | Never get around a store's protection: stop, wait, ask less | 2026-12-24 | accepted |
+| [9](0009-do-not-get-around-protection.md) | Never get around a store's protection: stop, wait, ask less | 2026-12-24 | amended by 22 |
 | [10](0010-fake-sites-and-consent.md) | Tests use fake sites, live writes need consent | 2026-12-24 | accepted |
 | [11](0011-barcode-then-agent.md) | Match goods by barcode, then let the agent decide and remember it | 2026-12-24 | accepted |
 | [12](0012-login-stays-out-of-the-model.md) | Sign in on a local page, so the model never sees the login | 2026-12-24 | accepted |
@@ -25,3 +25,4 @@ Why this server is the way it is. Each file records one decision: the situation,
 | [19](0019-keep-earlier-carts.md) | Keep earlier carts, so that a change can be undone | 2026-12-25 | accepted |
 | [20](0020-install-from-one-file.md) | Install from one file, or with one command | 2026-12-25 | accepted |
 | [21](0021-edostavka-on-our-own-page.md) | Edostavka: sign in on our own page, the window only for the address | 2026-12-25 | accepted, not tried live |
+| [22](0022-pass-the-check-as-given.md) | Pass the site's check for programs as given, and pause when it fails | 2026-12-25 | accepted |

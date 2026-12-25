@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { Edostavka } from "../src/stores/edostavka.js";
+import { USER_AGENT } from "../src/stores/site-api.js";
 import { Blocked, LoginRequired, NotAttempted, SiteChanged, Unreachable } from "../src/errors.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -81,6 +82,60 @@ function fakeSite({ address = true, token = "user", pause = { until: 0 }, interv
   const memory = { read: () => pause.until, save: (until: number) => void (pause.until = until) };
   const api = new EdostavkaApi(() => session.token ?? undefined, fetchFn, { pause: memory, intervalMs });
   return { shop: new Edostavka(api), api, seen, pause, session, homeVisits: () => guests };
+}
+
+/**
+ * Imitates the site as it was seen on 2026-12-25: it shows programs a page of verification. The page
+ * hands out a cookie, the API answers only those who send that cookie beside the token, and the home
+ * page gives a session once the cookie is sent back.
+ */
+function verifiedSite({ token = null, check = "check-value-1", stubborn = false, expired = () => false }: { token?: string | null; check?: string; stubborn?: boolean; /** Sessions refused with a page, once the check is passed. */ expired?: (cookie: string) => boolean } = {}) {
+  const product = {
+    productId: 1, productName: "Сметана", messages: [], price: { discountedPrice: 2, basePrice: 2, measurePrice: "9.2" },
+    productRating: { productRating: 4, productRatingCount: 4 },
+    restInformation: { isAvailable: true, deliveryCountMax: 100 },
+    quantityInfo: { quantityInBasket: 0, quantityInOrder: 1, startOrderFrom: 1, division: 1, measure: "шт" },
+  };
+  const seen: { method: string; path: string; cookie: string; body: any }[] = [];
+  const session = { token };
+  const agents = new Set<string | undefined>();
+  let guests = 0;
+  let homeVisits = 0;
+  const checkPage = () =>
+    new Response(`<!doctype html><title>Verification</title><script>document.cookie="hg-security=${check}; path=/; max-age=120";</script>`, {
+      status: 200,
+      headers: { "set-cookie": "hg-client-security=CLIENT; Path=/; HttpOnly" },
+    });
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).searchParams.get("path");
+    const headers = init.headers as Record<string, string>;
+    const cookie = headers.Cookie ?? "";
+    agents.add(headers["User-Agent"]);
+    if (!path) {
+      homeVisits++;
+      // A visitor who sent both cookies back is given a session; one who did not gets the page again.
+      if (cookie === `hg-client-security=CLIENT; hg-security=${check}`) return new Response("<!doctype html><html><body>home</body></html>", { status: 200, headers: { "set-cookie": `apiToken=guest${++guests}; Path=/; HttpOnly` } });
+      return checkPage();
+    }
+    const method = init.method!;
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    seen.push({ method, path, cookie, body });
+    // The API answers only programs that send the cookie beside the token; anyone else gets the page.
+    // With `stubborn` the page comes back even to those who send it, as when the site stops accepting it.
+    if (stubborn || !cookie.includes("apiToken=") || !cookie.includes(`hg-security=${check}`)) return checkPage();
+    if (expired(cookie)) return new Response("<html>", { status: 403 });
+    if (path === "search/full") return json({ listing: { products: [product], productsAmount: 1, pageAmount: 1 }, correction: "" });
+    if (path === "user/short-profile") return json({ dateRegistration: 1, currentRecipient: null });
+    if (path === "sms-send") return new Response(null, { status: 204 });
+    if (path === "sms-verification/1234") return json({});
+    throw new Error(`unexpected ${method} ${path}`);
+  }) as unknown as typeof fetch;
+  const pause = { until: 0 };
+  const memory = { read: () => pause.until, save: (until: number) => void (pause.until = until) };
+  const api = new EdostavkaApi(() => session.token ?? undefined, fetchFn, { pause: memory, intervalMs: 0 });
+  /** The site forgets the old value and hands out another one. */
+  const renewCheck = (value: string) => void (check = value);
+  return { shop: new Edostavka(api), api, seen, pause, agents, renewCheck, homeVisits: () => homeVisits };
 }
 
 /** Without the check of the address, which is asked once and then cached. */
@@ -429,4 +484,100 @@ test("goods that were out of stock are asked for again, the others are not", asy
   const gone = fakeSite({ intercept: ({ path }) => (path === "product/3" ? json({ product: { productId: 3, productName: "Икра", restInformation: { isAvailable: false } } }) : undefined) });
   for (let i = 0; i < 2; i++) await gone.shop.products(["1", "3"]);
   assert.deepEqual(gone.seen.filter((r) => r.path.startsWith("product/")).map((r) => r.path), ["product/1", "product/3", "product/3"]);
+});
+
+test("the home page's check for programs is passed and its cookie goes to the API", async () => {
+  const { shop, seen, agents, homeVisits } = verifiedSite();
+  const [result] = await resultsOf(shop.search(["сметана"], first5));
+  assert.equal(result!.products!.length, 1);
+  // The session came from the home page, after the check was sent back.
+  assert.equal(homeVisits(), 2);
+  assert.equal(searches(seen).at(-1)!.cookie, "apiToken=guest1; hg-security=check-value-1");
+  // The server names itself, on the home page too.
+  assert.deepEqual([...agents], [USER_AGENT]);
+});
+
+test("a saved login meets the check and is answered after it is passed", async () => {
+  const { shop, seen, homeVisits } = verifiedSite({ token: "user" });
+  const [result] = await resultsOf(shop.search(["сметана"], first5));
+  assert.equal(result!.products!.length, 1);
+  assert.equal(homeVisits(), 2);
+  assert.equal(searches(seen).at(-1)!.cookie, "apiToken=user; hg-security=check-value-1");
+});
+
+test("the check cookie is kept for the next request, not asked for again", async () => {
+  const { shop, homeVisits } = verifiedSite();
+  await shop.search(["сметана"], first5);
+  await shop.search(["творог"], first5);
+  assert.equal(homeVisits(), 2);
+});
+
+test("a check that stays after being passed is a block, not an unexpected answer", async () => {
+  const { shop, seen, pause } = verifiedSite({ stubborn: true });
+  await assert.rejects(shop.search(["a", "b", "c"], first5), Blocked);
+  // The first query was sent, and repeated once after the check. The others were not sent.
+  assert.equal(seen.length, 2);
+  assert.ok(pause.until > Date.now());
+});
+
+test("an expired login refused with a page after the check leads to a new login, not to a pause", async () => {
+  const site = () => verifiedSite({ token: "old", expired: (cookie) => cookie.includes("apiToken=old;") });
+  const { shop, seen, pause } = site();
+  assert.equal((await resultsOf(shop.search(["ok"], first5)))[0]!.products!.length, 1);
+  assert.match(searches(seen).at(-1)!.cookie, /^apiToken=guest/);
+  assert.equal(pause.until, 0);
+
+  const other = site();
+  await assert.rejects(other.shop.cart(), LoginRequired);
+  assert.equal(other.pause.until, 0);
+});
+
+test("an expired guest session refused with a page after the check is replaced", async () => {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    let old = "none";
+    const { shop, seen, pause } = verifiedSite({ expired: (cookie) => cookie.includes(old) });
+    await shop.search(["ok"], first5);
+    old = seen[0]!.cookie.split(";")[0]!;
+    mock.timers.tick(100_000);
+    assert.equal((await resultsOf(shop.search(["later"], first5)))[0]!.products!.length, 1);
+    assert.ok(!searches(seen).at(-1)!.cookie.includes(old));
+    assert.equal(pause.until, 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a code entered after the check cookie expired is repeated in the session that asked for it", async () => {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const { api, seen, renewCheck } = verifiedSite();
+    const session = await api.signIn("sms-send", { phone: "375291234567" });
+    mock.timers.tick(100_000);
+    renewCheck("check-value-2");
+    assert.equal(await api.signIn("sms-verification/1234", undefined, session), session);
+    assert.deepEqual(seen.map((r) => [r.path, r.cookie]), [
+      ["sms-send", "apiToken=guest1; hg-security=check-value-1"],
+      ["sms-verification/1234", "apiToken=guest1"],
+      ["sms-verification/1234", "apiToken=guest1; hg-security=check-value-2"],
+    ]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("the check value is sent back whole or not at all", async () => {
+  const { shop, seen } = verifiedSite({ check: "a:b~c|d!e==" });
+  await shop.search(["ok"], first5);
+  assert.equal(seen[0]!.cookie, "apiToken=guest1; hg-security=a:b~c|d!e==");
+
+  const template = verifiedSite({ check: "abc${value}" });
+  await assert.rejects(template.shop.search(["ok"], first5), Blocked);
+  assert.equal(template.homeVisits(), 1);
+});
+
+test("a home page that refuses is a block, even if its body is lost", async () => {
+  const { shop, pause } = fakeSite({ token: null, home: () => new Response(brokenBody(), { status: 403 }) });
+  await assert.rejects(shop.search(["ok"], first5), Blocked);
+  assert.ok(pause.until > Date.now());
 });

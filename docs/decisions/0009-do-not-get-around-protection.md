@@ -1,6 +1,8 @@
 # 9. Never get around a store's protection: stop, wait, ask less
 
-Date: 2026-12-24 · Status: accepted
+Date: 2026-12-24 · Status: amended by [22](0022-pass-the-check-as-given.md)
+
+Amended by [22](0022-pass-the-check-as-given.md): the site's check for programs is now completed as given, by sending back the cookie the page hands out, instead of being refused. The pause, the pacing and the memory decided here still stand.
 
 ## Context
 

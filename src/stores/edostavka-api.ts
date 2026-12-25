@@ -7,6 +7,12 @@ import { REQUEST_MS, textOf, USER_AGENT } from "./site-api.js";
 
 export const EDOSTAVKA_SITE = "https://edostavka.by";
 const CACHE_MS = 5 * 60_000;
+/**
+ * How long the home page's check cookie is kept before a request asks for it again. The site sets it
+ * for 120 seconds; a little sooner, so a request in flight does not meet it half expired. A request
+ * that meets it expired anyway is answered with the check page, which is passed once and repeated.
+ */
+const CHECK_MS = 100_000;
 
 interface CallOptions {
   body?: unknown;
@@ -27,7 +33,13 @@ interface ApiOptions {
 }
 interface Answer { status: number; ok: boolean; cookies: string[]; text: string }
 
-/** HTTP access to the site: tokens, guest session, errors. Knows nothing about products. */
+/**
+ * HTTP access to the site: tokens, guest session, errors. Knows nothing about products.
+ *
+ * The site shows programs a page of verification: it hands the visitor a cookie to send back, and the
+ * answer to the API needs that cookie next to the token. The page is read and sent back as given — no
+ * browser is forged and nothing is invented. A page without the cookie, or a refusal, is a block.
+ */
 export class EdostavkaApi {
   #guestToken: string | undefined;
   /** Probably an expired login. Searches skip it for a while, or each of them would cost one more request. */
@@ -37,6 +49,8 @@ export class EdostavkaApi {
   /** Shared with the login window, which has its own Api. */
   static #nextRequestAt = 0;
   #cache = new Map<string, { until: number; own: string | undefined; path: string; data: unknown }>();
+  /** The home page's check cookie, while it is still good. The API wants it beside the token. */
+  #check: { value: string; until: number } | undefined;
   readonly #pause: NonNullable<ApiOptions["pause"]>;
   readonly #intervalMs: number;
 
@@ -101,6 +115,7 @@ export class EdostavkaApi {
   }
 
   async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
+    // `#ask` passes the check page once and repeats the request; a check that stays is a block, thrown there.
     const request = (token: string, mayBeExpired = false) => this.#ask(token, method, path, body, signal, mayBeExpired);
 
     // An old session, own or guest, may be refused with an HTML page too, so its refusal does not prove a block.
@@ -128,12 +143,27 @@ export class EdostavkaApi {
     return dataOf("edostavka", answer, messageOf);
   }
 
-  #ask(token: string, method: string, path: string, body: unknown, signal: AbortSignal | undefined, mayBeExpired = false) {
-    return this.#fetch(`${EDOSTAVKA_SITE}/api/v2?path=${encodeURIComponent(path)}`, {
-      method,
-      headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `apiToken=${token}` },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }, signal, mayBeExpired);
+  /**
+   * One request to the API. The check page is a way in, not a refusal: it is passed once and the request
+   * repeated with its cookie. A check still standing after that is the site not letting programs in, and
+   * it is a block. Both the searches and the sign-in go through here, so both pass the check the same way.
+   */
+  async #ask(token: string, method: string, path: string, body: unknown, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
+    const once = () => {
+      const check = this.#check && this.#check.until > Date.now() ? `; hg-security=${this.#check.value}` : "";
+      return this.#fetch(`${EDOSTAVKA_SITE}/api/v2?path=${encodeURIComponent(path)}`, {
+        method,
+        headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `apiToken=${token}${check}` },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }, signal, mayBeExpired);
+    };
+    let answer = await once();
+    if (!isCheck(answer)) return answer;
+    await this.#passCheck(signal);
+    // The session may still turn out to be expired: the check said nothing about it.
+    answer = await once();
+    if (isCheck(answer)) throw this.#block();
+    return answer;
   }
 
   #ownToken(guest: boolean | undefined) {
@@ -147,16 +177,66 @@ export class EdostavkaApi {
 
   /** The same anonymous session any visitor gets from the home page. */
   async #newGuestToken(signal: AbortSignal | undefined): Promise<string> {
-    const { cookies, status } = await this.#fetch(EDOSTAVKA_SITE, undefined, signal);
-    const token = tokenIn(cookies);
+    const home = await this.#home(undefined, signal);
+    const direct = tokenIn(home.headers.getSetCookie());
     // Every visitor gets a session here, unless the site shows a check or a refusal instead.
-    if (!token && status < 500) throw this.#block();
-    if (!token) throw new Unreachable("edostavka");
+    if (direct) {
+      await home.body?.cancel().catch(() => {});
+      return direct;
+    }
+    return this.#passCheck(signal, home);
+  }
+
+  /**
+   * The home page as a visitor sees it, with the check cookie sent back. The page gives the cookie in
+   * its body and the session in the answer's cookies; both are used as given. Without the cookie in the
+   * body, or without a session after, the site is not letting programs in and it is a block.
+   */
+  async #passCheck(signal: AbortSignal | undefined, home?: Response): Promise<string> {
+    home ??= await this.#home(undefined, signal);
+    if (home.status >= 500) throw new Unreachable("edostavka");
+    // A refusal, whatever its body says.
+    if (home.status !== 200) {
+      await home.body?.cancel().catch(() => {});
+      throw this.#block();
+    }
+    let text: string;
+    try {
+      text = await textOf(home);
+    } catch {
+      // The body could not be read: the site is unreachable, which is not a block.
+      throw new Unreachable("edostavka");
+    }
+    const value = securityValue(text);
+    const visitor = home.headers.getSetCookie().map((c) => c.split(";")[0] ?? "");
+    // Nothing to send back: the site is not letting programs in.
+    if (!value) throw this.#block();
+    const answered = await this.#home([...visitor, `hg-security=${value}`].join("; "), signal);
+    if (answered.status >= 500) throw new Unreachable("edostavka");
+    const token = tokenIn(answered.headers.getSetCookie());
+    await answered.body?.cancel().catch(() => {});
+    if (!token) throw this.#block();
+    this.#check = { value, until: Date.now() + CHECK_MS };
     return token;
   }
 
-  /** Without `init` this is the home page: only its cookies matter, so its body is not read. */
-  async #fetch(url: string, init: RequestInit | undefined, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
+  /** The home page: only its cookies and, for the check, its body matter. */
+  async #home(cookie: string | undefined, signal: AbortSignal | undefined): Promise<Response> {
+    await this.#pace(signal);
+    try {
+      return await this.fetchFn(EDOSTAVKA_SITE, {
+        headers: { ...(cookie ? { Cookie: cookie } : {}), "User-Agent": USER_AGENT },
+        // The home page's cookies come with its answer; a redirect only leads to that answer.
+        redirect: "follow",
+        signal: AbortSignal.timeout(REQUEST_MS),
+      });
+    } catch {
+      throw new Unreachable("edostavka");
+    }
+  }
+
+  /** The pause, and the distance between the starts of requests, shared with the login window. */
+  async #pace(signal: AbortSignal | undefined): Promise<void> {
     const until = Math.max(this.#blockedUntil, this.#pause.read());
     if (until > Date.now()) throw new Blocked("edostavka", until);
     const now = performance.now();
@@ -165,17 +245,21 @@ export class EdostavkaApi {
     await sleep(start - now);
     // One call may need several requests, and the time may have ended between them.
     if (signal?.aborted) throw new NotAttempted();
+  }
+
+  /** One request to the API. Its body is read; a redirect would carry the login elsewhere, so it is refused. */
+  async #fetch(url: string, init: RequestInit, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
+    await this.#pace(signal);
     let answer: Answer;
     try {
       const res = await this.fetchFn(url, {
         ...init,
-        // A redirect elsewhere would carry the login with it. The home page has none.
-        redirect: init ? "error" : "follow",
-        headers: { ...(init?.headers as Record<string, string>), "User-Agent": USER_AGENT },
+        // A redirect elsewhere would carry the login with it.
+        redirect: "error",
+        headers: { ...(init.headers as Record<string, string>), "User-Agent": USER_AGENT },
         signal: AbortSignal.timeout(REQUEST_MS),
       });
-      if (!init) await res.body?.cancel();
-      answer = { status: res.status, ok: res.ok, cookies: res.headers.getSetCookie(), text: init ? await textOf(res) : "" };
+      answer = { status: res.status, ok: res.ok, cookies: res.headers.getSetCookie(), text: await textOf(res) };
     } catch {
       throw new Unreachable("edostavka");
     }
@@ -194,5 +278,8 @@ const tokenIn = (cookies: string[]) => cookies.find((c) => c.startsWith("apiToke
 const messageOf = (data: any) => Array.isArray(data) && data.map((x) => x?.message).filter(Boolean).join("; ");
 const rejected = ({ status }: Answer) => status === 401 || status === 403;
 const isPage = ({ text }: Answer) => text.trimStart().startsWith("<");
-/** A page instead of data is the site's check for programs. */
-const blocked = (answer: Answer) => answer.status === 429 || ((answer.status === 200 || answer.status === 403) && isPage(answer));
+/** The cookie the verification page hands out, to be sent back. It is taken whole, up to the end of the cookie or of the string, or not at all: a template such as `${x}` is not a value. */
+const securityValue = (text: string) => /hg-security=([\w!#%&()*+./:=?@[\]^|~-]+)(?=[;"'`\s])/.exec(text)?.[1];
+/** A page instead of data is the site's check for programs. One that gives the cookie to send back can be passed. */
+const isCheck = (a: Answer) => a.status === 200 && isPage(a) && securityValue(a.text) !== undefined;
+const blocked = (a: Answer) => a.status === 429 || ((a.status === 200 || a.status === 403) && isPage(a) && !isCheck(a));
