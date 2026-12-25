@@ -37,7 +37,7 @@ export function problem(p: Product, quantity: number): string | undefined {
 const exactCost = ({ product: p, quantity }: Choice, price = p.price!, packKg = p.packKg!) => price * (p.byWeight ? packKg : 1) * quantity;
 const cost = (...args: Parameters<typeof exactCost>) => round2(exactCost(...args));
 const add = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0);
-const sum = (numbers: number[]) => round2(add(numbers));
+export const sum = (numbers: number[]) => round2(add(numbers));
 
 /** A product and how much of it. */
 export type Much = Pick<Choice, "product" | "quantity">;

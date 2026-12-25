@@ -120,7 +120,7 @@ Delivery and shop do not always charge the same. In a check on 2026-12-26 Edosta
 
 - Goods of Gippo and Green are found by barcode, those of Edostavka by name: the agent picks the pair, so look through the list.
 - The difference covers only the goods that were found, and the agent says how many. Fresh goods sold by weight are not there.
-- The prices come from one shop of each chain in Minsk and are usually two to five days old, so the difference is approximate. Delivery is not in it.
+- The prices come from one shop of each chain in Minsk and are usually two to five days old, so the difference is approximate. Delivery and the loyalty card are not in it.
 - Infoprice gets the names or barcodes of the goods, but no login or address.
 
 ### Cart
@@ -176,7 +176,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 | one tool call | up to a minute; the agent continues a long list with the next call |
 | sign-in page | 10 minutes, 5 SMS (no more than one a minute) and 5 attempts at the code |
 | phone number | Belarusian mobile only: 25, 29, 33, 44 |
-| requests to a site at once | Edostavka: one, and no more than two a second; Gippo and Green: up to three; Infoprice: one |
+| requests to a site at once | Edostavka: one, and no more than two a second; Gippo and Green: up to three; Infoprice: one, and no more than two a second |
 
 **What can go wrong**
 

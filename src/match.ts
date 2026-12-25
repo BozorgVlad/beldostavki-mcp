@@ -50,7 +50,7 @@ export function isCandidate(wanted: Product, p: Product): boolean {
 }
 
 /** The candidates that share the most words come first, and those sold in the same way: the search of a store does not know what was picked elsewhere. */
-export const closest = (wanted: Product, candidates: Product[]): Product[] => {
+export const closest = <T extends Product>(wanted: Product, candidates: T[]): T[] => {
   const otherWay = (p: Product) => Number(p.byWeight !== wanted.byWeight);
   return candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a) || otherWay(a) - otherWay(b));
 };

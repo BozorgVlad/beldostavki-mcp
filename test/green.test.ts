@@ -249,10 +249,11 @@ test("prices of many products take one request, a missing one is named", async (
 
 test("barcodes come from the card, and only an equal one counts", async () => {
   const card = product(1, { gtin: "4810000000011", barcodes: [{ code: "4810000000028" }, { code: "2200000000019" }] });
-  const { shop } = fakeSite({
+  const { shop, seen } = fakeSite({
     intercept: (r) => (r === "GET SEARCH" ? json({ products: [{ id: "1" }] }) : r === "GET products/1" ? json(card) : undefined),
   });
-  assert.deepEqual(await shop.barcodes(["1"]), [{ value: ["4810000000011", "4810000000028"] }]);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await shop.barcodes(["1"]), [{ value: ["4810000000011", "4810000000028"] }]);
+  assert.equal(seen.filter((r) => r.path === "products/1").length, 1);
   const outcomes = await shop.byBarcode([["4810000000028"], ["4810000000035"]]);
   assert.deepEqual(outcomes.map((o) => ("error" in o ? o.error : o.value?.id)), ["1", undefined]);
 });

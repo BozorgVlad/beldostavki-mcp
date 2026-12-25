@@ -10,6 +10,7 @@ import { createPreferences, editRules } from "./preferences.js";
 import { createSnapshots, type Snapshot } from "./snapshots.js";
 import { type Infoprice, shelfPrices } from "./shelf.js";
 import type { Edostavka } from "./stores/edostavka.js";
+import { checkId } from "./stores/shared.js";
 import { type AddressStore, LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchText } from "./stores/view.js";
 import { asText, basketText, cell, storesText, updateText } from "./text.js";
@@ -96,7 +97,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       description:
         `Searches ${names}.${evroopt} Queries are in Russian, one product each; send a whole shopping list in one call. ` +
         "Write only the brand and the variety, such as 'Савушкин черника' or 'сулугуни': sizes and general words push the right product down. " +
-        (enabled.length > 1 ? "To find the same goods in other stores use compare_basket instead. " : "") +
+        (enabled.length > 1 ? "To compare a list search one store only: compare_basket finds the rest. " : "") +
         "The answer has one table per store. price is per piece, or per kg when per is kg: then goods are sold in packs of about pack for packPrice. priceWithCard needs the store's loyalty card. " +
         "total is what the store found; limit and page give more. Search is loose, so check that a product is what was asked. " +
         when("edostavka", "sort rating or popular works in edostavka. ") +
@@ -130,7 +131,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     },
     ({ store: name, id }, ctx) =>
       askOne(async () => {
-        if (!shops[name].isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
+        checkId(shops[name], name, id);
         const { product, details, note } = await shops[name].product(id, inTime(ctx.mcpReq.signal));
         return { store: name, ...cardView(product), ...details, note };
       }),
@@ -188,9 +189,9 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         description:
           "Compares products of one store, such as its whole cart, with prices on the shelf of the same chain, from Infoprice. Only when the user asks what ordering costs them more than going to the shop. " +
           "Goods with the same barcode are counted at once. For the others choose has candidates: pick only the same brand, variety and size, then call again once with all goods, those with a barcode too. " +
-          "difference is how much more the store takes than the shelf for the goods that the chain has, without delivery: name the delivery price of get_cart apart. " +
+          "difference is how much more the store takes than the shelf for the goods that the chain has, without the loyalty card and delivery: name the delivery price of get_cart apart. Compare chains with each other only where goods is equal. " +
           "Tell the user how many goods were counted, the shop and the dates in checked: it is one shop in Minsk, days ago, so the difference is approximate. promo names chains where the price is a promotion. " +
-          "Fresh goods sold by weight are not there. For notAttempted repeat the same call." + DATA,
+          "Fresh goods sold by weight are not there. For notAttempted call again with all goods and the picks so far, unless stopped is given." + DATA,
         inputSchema: z.object({
           store,
           items: z

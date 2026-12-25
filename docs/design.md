@@ -228,7 +228,6 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 - Brand, size, percentage and name words were tried on 165 Green products against 1,025 from Gippo, with barcodes as the answer key. The rule gave a single product 52 times and it was the right one 46 times. The errors were mostly another variety of the same brand. This is why the server returns candidates and does not decide.
 - In 20 searches on Edostavka, about 10 products were really sold there, judged by name. The rule returned 8 of them. The other 2 were multipacks, which the size rule now covers.
 - Prices of 50 picks (2026-12-24): Green 2 seconds in one request, Gippo about 8 seconds with one card each, read one after another. The server now reads three at once there. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped. Gippo and Green read their prices again.
-- InfoPrice.by finds Evroopt shelf prices by barcode, but its product numbers are not Edostavka's and the prices are from physical stores. It is not used here, only by `get_shelf_prices`.
 
 ### Delivery terms seen on 2026-12-25
 
@@ -249,10 +248,10 @@ These numbers are not in the code. The server reads them from the site and treat
 It is offered only when the server is started with `--shelf-prices`. It compares products of one store with the shelf of the same chain, or of all chains with `allChains`. The shelf prices come from Infoprice.by. Why it is built so is in [decision 23](decisions/0023-shelf-prices-from-infoprice.md).
 
 - Input: a store and up to 50 products with `id`, `quantity` (1 by default) and, in the second call, `pick`.
-- `goods` are counted: found by barcode (`shelfName` tells what was found) or picked. `totals` has a line for each chain over the goods that it has: `inStore`, `onShelf`, `difference`, the shop and the days of the prices. `promo` names the chains where the price is a promotion.
-- `choose` lists goods with up to three candidates and their prices for one piece. They are never counted. The rules are those of `compare_basket`: brand, size and percentage.
+- `goods` are counted: found by barcode (`shelfName` tells what was found) or picked. `totals` has a line for each chain over the goods that it has: `inStore`, `onShelf`, `difference`, the shop and the days of the prices. `promo` names the chains where the price is a promotion. `difference` is without the loyalty card; `inStoreWithCard` is given when the card changes the sum.
+- `choose` lists goods with up to three candidates and their prices for one piece. They are never counted. The rules are those of `compare_basket`: brand, size and percentage. Infoprice has no field for the brand, so it is the part of the name in quotes. A `pick` has to be one of these.
 - A barcode counts only if it gives one product whose size and percentage do not contradict, because the answer does not repeat the code. Green needs a product card for each code. If a card cannot be read, the goods are looked for by name.
-- `notFound`, `soldByWeight`, `failed` and `notAttempted` name the rest. Goods sold by weight are not looked for, because Infoprice has packed goods only.
+- `notFound`, `soldByWeight`, `failed` and `notAttempted` name the rest. What cannot be ordered in this quantity fails with the reason, as in `compare_basket`. Goods sold by weight are not looked for, because Infoprice has packed goods only.
 - If Infoprice refuses or goes silent, it gets no more requests in that call. What was found stays, and `stopped` has the reason.
 
 **How Infoprice behaves** (2026-12-26)
@@ -312,7 +311,7 @@ A login is saved under the same lock, so a login in another client cannot split 
 
 Some clients give up after about 60 seconds, and adding 50 new products to Gippo can take about 150 requests, so a call must be able to stop cleanly.
 
-- Edostavka and Infoprice get one request at a time, Gippo and Green up to three reads at once. Writes always go one by one.
+- Edostavka and Infoprice get one request at a time and at most two a second, Gippo and Green up to three reads at once. Writes always go one by one.
 - One request has 10 seconds.
 - Reads start no request after 45 seconds, so a reading call ends within 55.
 - Writes start none after 35, the wait for the lock included. Then the cart is checked, and the check starts no request after 48, so a change ends within 58.

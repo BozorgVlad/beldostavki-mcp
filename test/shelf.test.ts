@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Blocked, LoginRequired, ShopError, SiteChanged } from "../src/errors.js";
+import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged } from "../src/errors.js";
 import { Infoprice, shelfPrices } from "../src/shelf.js";
 import type { Product, Store } from "../src/stores/types.js";
 
@@ -55,8 +55,8 @@ test("goods found by name are offered and counted only after a pick", async () =
 
   const second = await shelfPrices("edostavka", shopOf([cream]), infoprice, [{ id: "1", quantity: 2, pick: "10" }], signal());
   assert.equal(second.counted, "1 of 1");
-  assert.deepEqual(second.goods, [{ id: "1", name: cream.name, quantity: 2, inStore: 7.62, shelfName: undefined, Евроопт: 6.78, promo: undefined }]);
-  assert.deepEqual(second.totals, [{ chain: "Евроопт", shop: "ул. 72517", goods: 1, inStore: 7.62, onShelf: 6.78, difference: 0.84, checked: "2026-12-22" }]);
+  assert.deepEqual(second.goods, [{ id: "1", name: cream.name, quantity: 2, inStore: 7.62, inStoreWithCard: undefined, shelfName: undefined, Евроопт: 6.78, promo: undefined }]);
+  assert.deepEqual(second.totals, [{ chain: "Евроопт", shop: "ул. 72517", goods: 1, inStore: 7.62, inStoreWithCard: undefined, onShelf: 6.78, difference: 0.84, checked: "2026-12-22" }]);
   assert.deepEqual(asked, [CREAM_QUERY], "the second call is answered from memory");
 });
 
@@ -64,8 +64,8 @@ test("each chain is compared over the goods it has", async () => {
   const { infoprice } = fakeInfoprice({ [CREAM_QUERY]: [CREAM], "Творог Савушкин 5%": [goods(20, 'Творог "Савушкин" 5% 180г', { 72517: 2.05 }, { IsPromotionalPrice: 1, MonitoringDate: "18.12.2026" })] });
   const { totals, goods: rows } = await shelfPrices("edostavka", shopOf([cream, curd]), infoprice, [{ id: "1", quantity: 1, pick: "10" }, { id: "2", quantity: 1, pick: "20" }], signal(), true);
   assert.deepEqual(totals, [
-    { chain: "Евроопт", shop: "ул. 72517", goods: 2, inStore: 6.14, onShelf: 5.44, difference: 0.7, checked: "2026-12-18 to 2026-12-22" },
-    { chain: "Соседи", shop: "ул. 1", goods: 1, inStore: 3.81, onShelf: 3.2, difference: 0.61, checked: "2026-12-22" },
+    { chain: "Евроопт", shop: "ул. 72517", goods: 2, inStore: 6.14, inStoreWithCard: undefined, onShelf: 5.44, difference: 0.7, checked: "2026-12-18 to 2026-12-22" },
+    { chain: "Соседи", shop: "ул. 1", goods: 1, inStore: 3.81, inStoreWithCard: undefined, onShelf: 3.2, difference: 0.61, checked: "2026-12-22" },
   ]);
   assert.deepEqual(rows!.map((r) => r.promo), [undefined, "Евроопт"]);
 });
@@ -96,8 +96,62 @@ test("what cannot be compared is named and never counted", async () => {
   const { counted, soldByWeight, notFound, failed, totals } = await shelfPrices("edostavka", shopOf([cream, curd, bananas]), infoprice, items, signal());
   assert.deepEqual([counted, soldByWeight, notFound, totals], ["0 of 4", ["Бананы"], [curd.name], undefined]);
   assert.deepEqual(failed!.map((f) => [f.id, f.status]), [["1", "failed"], ["4", "failed"]]);
-  assert.match(failed![0]!.reason, /no goods 999/);
+  assert.match(failed![0]!.reason, /no candidate 999/);
   assert.deepEqual(asked, [CREAM_QUERY, "Творог Савушкин 5%"], "weighed goods are not looked for");
+});
+
+test("a pick has to be a candidate of its own product", async () => {
+  const small = product("6", "Сметана Брест-Литовск 20%, 180 г", 2.05, { brand: "Брест-Литовск" });
+  const kefir = goods(12, 'Кефир "Брест-Литовск" 1% 900г', { 72517: 2.5 });
+  const ask = (picks: string[]) => shelfPrices("edostavka", shopOf([cream, small]), fakeInfoprice({ [CREAM_QUERY]: [CREAM, SMALL_CREAM, kefir] }).infoprice, picks.map((pick, i) => ({ id: ["1", "6"][i]!, quantity: 1, pick })), signal());
+  assert.equal((await ask(["10", "11"])).counted, "2 of 2");
+  assert.equal((await ask(["11", "10"])).counted, "0 of 2");
+  assert.equal((await ask(["12"])).counted, "0 of 1");
+});
+
+test("what the store does not sell now is not counted, and the card price is told", async () => {
+  const ask = (extra: Partial<Product>, quantity = 1) => shelfPrices("edostavka", shopOf([{ ...cream, ...extra }]), fakeInfoprice({ [CREAM_QUERY]: [CREAM] }).infoprice, [{ id: "1", quantity, pick: "10" }], signal());
+  for (const [extra, reason] of [[{ available: false }, /out of stock/], [{ price: 0 }, /no price/], [{ price: undefined, priceWithCard: 3 }, /loyalty card/], [{ minQuantity: 6 }, /sold from 6/]] as const) {
+    const { counted, failed } = await ask(extra);
+    assert.equal(counted, "0 of 1");
+    assert.match(failed![0]!.reason, reason);
+  }
+  const { goods: rows, totals } = await ask({ priceWithCard: 3 }, 2);
+  assert.deepEqual([rows![0]!.inStoreWithCard, totals![0]!.inStoreWithCard, totals![0]!.difference], [6, 6, 0.84]);
+});
+
+test("a short brand and a longer one are found in the quotes of a name", async () => {
+  const ask = async (brand: string, name: string, shelf: string) => {
+    const wanted = product("1", name, 2, { brand });
+    const fetchFn = (async () => Response.json(page([goods(10, shelf, { 72517: 1.9 })]))) as unknown as typeof fetch;
+    return (await shelfPrices("edostavka", shopOf([wanted]), new Infoprice(fetchFn, 0), [{ id: "1", quantity: 1 }], signal())).choose?.length;
+  };
+  assert.equal(await ask("Zott", "Йогурт Zott 150 г", 'Йогурт "Zott" 150г'), 1);
+  assert.equal(await ask("J7", "Сок J7 1 л", 'Сок "J7" апельсин 1л'), 1);
+  assert.equal(await ask("Савушкин продукт", "Творог Савушкин продукт 5%, 180 г", 'Творог "Савушкин" 5% 180г'), 1);
+  assert.equal(await ask("Zott", "Йогурт Zott 150 г", 'Йогурт "Teos" 150г'), undefined);
+});
+
+test("a barcode that Infoprice cannot read does not stop the search by name", async () => {
+  const code = "4810000000001";
+  const { infoprice } = fakeInfoprice({ [code]: new Response("Null or empty full-text predicate."), [CREAM_QUERY]: [goods(10, CREAM.GoodsName, { 72511: 3.4 })] });
+  const { choose } = await shelfPrices("gippo", shopOf([{ ...cream, barcodes: [code] }]), infoprice, [{ id: "1", quantity: 1 }], signal());
+  assert.equal(choose!.length, 1);
+});
+
+test("requests start apart from each other, and the time of the call ends the queue", async () => {
+  const starts: number[] = [];
+  const infoprice = new Infoprice((async () => (starts.push(performance.now()), Response.json(page([])))) as unknown as typeof fetch, 40);
+  const stop = new AbortController();
+  const [a, b, c] = ["a", "b", "c"].map((q) => infoprice.find(q, stop.signal));
+  await a;
+  await b;
+  stop.abort();
+  await assert.rejects(c!, NotAttempted);
+  assert.equal(starts.length, 2);
+  assert.ok(starts[1]! - starts[0]! >= 35, String(starts[1]! - starts[0]!));
+  // What failed is not remembered.
+  assert.deepEqual(await infoprice.find("c", signal()), []);
 });
 
 test("a refusal of Infoprice stops the rest and keeps what was found", async () => {
@@ -132,11 +186,8 @@ test("a store that does not answer, a wrong id and a product given twice are err
 test("Infoprice gets no login, an honest name and one request at a time", async () => {
   let open = 0;
   let most = 0;
-  const { sent } = await (async () => {
-    const { sent, infoprice } = fakeInfoprice({ a: [CREAM] });
-    await infoprice.find("a", signal());
-    return { sent };
-  })();
+  const { sent, infoprice: known } = fakeInfoprice({ a: [CREAM] });
+  await known.find("a", signal());
   const headers = sent[0]!.init.headers as Record<string, string>;
   assert.equal(sent[0]!.url, "https://api.infoprice.by/InfoPrice.Goods");
   assert.match(headers["User-Agent"]!, /^grocery-mcp/);
@@ -155,5 +206,7 @@ test("Infoprice gets no login, an honest name and one request at a time", async 
 test("an answer of another form is an error, not an empty result", async () => {
   const find = (body: string) => new Infoprice((async () => new Response(body)) as unknown as typeof fetch, 0).find("a", signal());
   assert.deepEqual(await find(JSON.stringify(page([]))), []);
-  for (const body of ["Not Debug", "[]", "-3", '{"Table":[{"Error":"5"}]}', '{"Table":[{"GeneralData":[{"AmountGoods":3}]}]}']) await assert.rejects(find(body), SiteChanged, body);
+  const offer = CREAM.Offers[0]!;
+  const broken = [[null], [{ ...CREAM, Offers: [null] }], [{ ...CREAM, Offers: [{ ...offer, Price: "3,39" }] }], [{ ...CREAM, Offers: [{ ...offer, ContractorId: 5 }] }]].map((list) => JSON.stringify(page(list as object[])));
+  for (const body of ["Not Debug", "[]", "-3", '{"Table":[{"Error":"5"}]}', '{"Table":[{"GeneralData":[{"AmountGoods":3}]}]}', ...broken]) await assert.rejects(find(body), SiteChanged, body);
 });

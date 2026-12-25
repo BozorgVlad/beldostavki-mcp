@@ -1,5 +1,5 @@
 import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryResult, type SourceName, type StoreName } from "./types.js";
+import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryResult, type SourceName, type Store, type StoreName } from "./types.js";
 
 /** 38.83 * 2.5 * 3 is 291.22499… in floating point, but 291.23 in the shop. */
 export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
@@ -23,10 +23,14 @@ export function list<T>(store: SourceName, value: T[] | null | undefined, name: 
 }
 
 /** A missing id or quantity means the site changed. Never show it as a zero. */
-export function number(store: StoreName, value: unknown, name: string): number {
+export function number(store: SourceName, value: unknown, name: string): number {
   const n = typeof value === "string" && value.trim() ? Number(value) : value;
   if (typeof n !== "number" || !Number.isFinite(n)) throw new SiteChanged(store, `no ${name}`);
   return n;
+}
+
+export function checkId(shop: Store, store: StoreName, id: string) {
+  if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${store}. Take the id from search_products of the same store.`);
 }
 
 /** The answer for one product, with a plain error when the store has none. */

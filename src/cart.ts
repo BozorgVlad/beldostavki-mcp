@@ -1,7 +1,7 @@
 import { feeFor, problem } from "./compare.js";
 import { AddressRequired, type Failure, failure, isUncertain, ShopError, type Status, Unconfirmed } from "./errors.js";
 import { withLock } from "./lock.js";
-import { NO_SAVED_ADDRESS, orNothing } from "./stores/shared.js";
+import { checkId, NO_SAVED_ADDRESS, orNothing } from "./stores/shared.js";
 import type { Snapshots } from "./snapshots.js";
 import { type AddressStore, type Amount, type Cart, LABEL, type Product, type Store, type StoreName } from "./stores/types.js";
 import { within } from "./time.js";
@@ -69,7 +69,7 @@ function limitOf({ maxQuantity: max, step = 1 }: Product, wanted: number) {
  * Repeating the same call is safe, because it only writes what still differs.
  */
 export async function updateCart(name: StoreName, shop: Store, given: Change[], signal: AbortSignal, { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots, restore }: Options = {}) {
-  for (const { id } of given) if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
+  for (const { id } of given) checkId(shop, name, id);
   if (new Set(given.map((c) => c.id)).size < given.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
   const writing = within(writeMs, signal);
   // Not tied to the call: a cancelled one still has to learn what it has changed.

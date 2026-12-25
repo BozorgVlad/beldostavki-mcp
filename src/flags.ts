@@ -3,7 +3,6 @@ import { STORES, type StoreName } from "./stores/types.js";
 
 export interface Flags {
   stores: StoreName[];
-  /** Whether Infoprice may be asked for shelf prices. */
   shelfPrices: boolean;
 }
 

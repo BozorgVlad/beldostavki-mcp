@@ -167,6 +167,7 @@ const noteFor = ({ user }: Context) =>
 
 export class Green implements AddressStore {
   #stores: Promise<RawStore[]> | undefined;
+  readonly #codes = new Map<string, string[]>();
   /** The site sends its own copy of the cart over the one on the server. We can neither see nor clear that copy. */
   readonly checkout =
     `${CHECKOUT} The cart opens from the header of the page. Tell them before they open the site: if the cart in their browser is not empty, the site replaces this cart with it. ` +
@@ -206,9 +207,15 @@ export class Green implements AddressStore {
     return { total: r?.totalHits, ids: list("green", r?.products, "products").map((p) => Number(p.id)) };
   }
 
+  /** Codes do not change, so a card is read for them only once. */
   async barcodes(ids: string[], signal?: AbortSignal) {
-    const ctx = await this.#context(signal);
-    return each(ids, async (id) => barcodesOf(await this.#card(id, ctx, signal)), AT_ONCE);
+    const isKnown = ids.every((id) => this.#codes.has(id));
+    const ctx = isKnown ? undefined : await this.#context(signal);
+    return each(ids, async (id) => {
+      const codes = this.#codes.get(id) ?? barcodesOf(await this.#card(id, ctx!, signal));
+      this.#codes.set(id, codes);
+      return codes;
+    }, AT_ONCE);
   }
 
   async byBarcode(codes: string[][], signal?: AbortSignal) {

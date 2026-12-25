@@ -3,7 +3,7 @@ import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./e
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createPreferences, type Preferences, type Substitute } from "./preferences.js";
 import { createMemory, type Memory, type Same } from "./remembered.js";
-import { errorsOf, orNothing } from "./stores/shared.js";
+import { checkId, errorsOf, orNothing } from "./stores/shared.js";
 import type { Delivery, Outcome, Product, Store, StoreName } from "./stores/types.js";
 import { searchView } from "./stores/view.js";
 import { within } from "./time.js";
@@ -52,7 +52,7 @@ function check(shops: Map<StoreName, Store>, items: Item[]) {
     for (const { store, id } of picks) {
       const shop = shops.get(store);
       if (!shop) throw new ShopError(`"${name}" has a pick in ${store}, which is not in stores.`);
-      if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${store}. Take the id from search_products of the same store.`);
+      checkId(shop, store, id);
     }
   }
 }
