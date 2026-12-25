@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, mock, test } from "node:test";
+import { ShopError } from "../src/errors.js";
 import { createPreferences, editRules, MAX_RULES } from "../src/preferences.js";
 import { createSnapshots } from "../src/snapshots.js";
 import type { Cart } from "../src/stores/types.js";
@@ -19,10 +20,9 @@ test("preferences survive a restart, and a damaged file gives what is sound in i
   assert.deepEqual(createPreferences(file).read(), { rules: ["без сахара"], substitutes: [substitute] });
   writeFileSync(file, JSON.stringify({ rules: [5, "ок"], substitutes: [null, { ...substitute, take: "other" }, { ...substitute, times: 0 }, substitute] }));
   assert.deepEqual(createPreferences(file).read(), { rules: ["ок"], substitutes: [substitute] });
-  for (const damaged of ["{", "null", "[]"]) {
-    writeFileSync(file, damaged);
-    assert.deepEqual(createPreferences(file).read(), { rules: [], substitutes: [] });
-  }
+  // Some editors on Windows put a mark before the text.
+  writeFileSync(file, '\uFEFF{"rules":["ок"]}');
+  assert.deepEqual(createPreferences(file).change((saved) => saved), { rules: ["ок"], substitutes: [] });
 });
 
 test("a file that cannot be read is not written over", () => {
@@ -81,4 +81,18 @@ test("carts that cannot be read are not written over", () => {
   assert.deepEqual([snapshots.read("green"), snapshots.save("green", cart(1))], [[], undefined]);
   log.mock.restore();
   assert.equal(log.mock.callCount(), 2);
+});
+
+test("damaged preferences are read as none, and never written over", () => {
+  const log = mock.method(console, "error", () => {});
+  const file = join(dir, "damaged.json");
+  const all = ['{"rules":["без сахара"],}', "", "null", "[]", '"text"'];
+  for (const damaged of all) {
+    writeFileSync(file, damaged);
+    assert.deepEqual(createPreferences(file).read(), { rules: [], substitutes: [] });
+    assert.throws(() => createPreferences(file).change((saved) => saved), (e) => e instanceof ShopError && e.message.includes(file) && /left as it is/.test(e.message));
+    assert.equal(readFileSync(file, "utf8"), damaged);
+  }
+  log.mock.restore();
+  assert.equal(log.mock.callCount(), all.length);
 });

@@ -19,7 +19,7 @@ export interface Saved { rules: string[]; substitutes: Substitute[] }
 export interface Preferences {
   /** Never fails: a comparison is worth more than what is remembered for it. */
   read(): Saved;
-  /** Fails when the file cannot be written, because the user was promised that it is kept. */
+  /** Fails when the file cannot be written, because the user was promised that it is kept, or when it is damaged: writing would lose what the user has there. */
   change(edit: (saved: Saved) => Saved): Saved;
 }
 
@@ -29,16 +29,21 @@ const isStore = (value: unknown): value is StoreName => STORES.includes(value as
 /** What the user wants in every client: rules in their own words, and substitutes they agreed to. */
 export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "preferences.json")): Preferences {
   const load = (): Saved => {
-    let saved: any;
+    let saved: any = {};
     try {
-      saved = JSON.parse(readFileSync(file, "utf8"));
+      // Editors on Windows may put a byte order mark before the text.
+      saved = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
     } catch (e) {
-      if (!(e instanceof SyntaxError) && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      if (e instanceof SyntaxError) saved = undefined;
+      else if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    if (typeof saved !== "object" || saved === null || Array.isArray(saved)) {
+      throw new ShopError(`${file} is damaged: it is not a JSON object. Nothing was saved and the file was left as it is. Ask the user to correct it, or to rename it and start without the old rules and substitutes, and then repeat the call.`);
     }
     const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
     return {
-      rules: list(saved?.rules).flatMap((rule) => (typeof rule === "string" ? (clean(rule, 200) ?? []) : [])).slice(0, MAX_RULES),
-      substitutes: list(saved?.substitutes).flatMap((s) =>
+      rules: list(saved.rules).flatMap((rule) => (typeof rule === "string" ? (clean(rule, 200) ?? []) : [])).slice(0, MAX_RULES),
+      substitutes: list(saved.substitutes).flatMap((s) =>
         isStore(s?.store) && isStore(s.take) && typeof s.id === "string" && typeof s.takeId === "string" && s.times > 0 ? [{ store: s.store, id: s.id, take: s.take, takeId: s.takeId, times: Number(s.times) }] : [],
       ),
     };
