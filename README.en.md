@@ -15,6 +15,16 @@ The project has no connection to the stores. They do not support it and can chan
 
 Nothing else is needed: Claude Desktop brings its own Node.js. For a new version, install the new file the same way.
 
+### With an agent
+
+If you already have an agent that can run commands (Claude Code, Codex, Cursor), send it this:
+
+```text
+Install this MCP server for me by these steps: https://github.com/BozorgVlad/beldostavki-mcp/blob/master/docs/install-with-an-agent.md
+```
+
+It checks Node.js, installs the server and adds it to the settings. You only restart the program. Do not give the agent your phone number or the SMS code: they are typed only on the sign-in page.
+
 ### Claude Code and other agents
 
 With [Node.js](https://nodejs.org) 22 or newer:
@@ -24,7 +34,7 @@ npm install -g https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/dow
 claude mcp add --scope user beldostavki -- beldostavki-mcp
 ```
 
-For a new version, run the first line again and restart Claude. Any other agent that can run local MCP servers starts the same command, `beldostavki-mcp`.
+For a new version, run the first line again and restart Claude. Any other agent that can run local MCP servers starts the same command, `beldostavki-mcp`. If the program cannot find it, give the full paths as in the [steps for agents](docs/install-with-an-agent.md#4-connect-it-to-the-client).
 
 To use only some stores, add `--stores`:
 
@@ -248,7 +258,8 @@ For a release, set the same version in `package.json`, `manifest.json` and `src/
 More:
 
 - [docs/design.md](docs/design.md): the rules the server follows, how the sites behave, the checks and a table of all source files;
-- [docs/decisions/](docs/decisions/README.md): which decisions were made and why.
+- [docs/decisions/](docs/decisions/README.md): which decisions were made and why;
+- [AGENTS.md](AGENTS.md): rules for agents that change the code.
 
 Three separate servers came before this one: [edostavka-mcp](https://github.com/BozorgVlad/edostavka-mcp), [gippo-market-mcp](https://github.com/BozorgVlad/gippo-market-mcp) and [greendostavka-mcp](https://github.com/BozorgVlad/greendostavka-mcp). They work and use the same login files, but do not connect one of them to a store that this server already serves: it does not know the protection from changes at the same time.
 

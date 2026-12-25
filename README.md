@@ -15,6 +15,16 @@
 
 Больше ничего не нужно: Node.js у Claude Desktop свой. Новую версию ставь так же, новым файлом.
 
+### Через агента
+
+Если у тебя уже есть агент, который умеет выполнять команды (Claude Code, Codex, Cursor), отправь ему:
+
+```text
+Поставь мне этот MCP-сервер по инструкции: https://github.com/BozorgVlad/beldostavki-mcp/blob/master/docs/install-with-an-agent.md
+```
+
+Он сам проверит Node.js, поставит сервер и впишет его в настройки. Тебе останется перезапустить программу. Номер телефона и код из SMS агенту не давай: они вводятся только на странице входа.
+
 ### Claude Code и другие агенты
 
 Нужен [Node.js](https://nodejs.org) 22 или новее:
@@ -24,7 +34,7 @@ npm install -g https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/dow
 claude mcp add --scope user beldostavki -- beldostavki-mcp
 ```
 
-Чтобы обновиться, повтори первую строку и перезапусти Claude. Любой другой агент, который умеет запускать локальные MCP-серверы, запускает ту же команду: `beldostavki-mcp`.
+Чтобы обновиться, повтори первую строку и перезапусти Claude. Любой другой агент, который умеет запускать локальные MCP-серверы, запускает ту же команду: `beldostavki-mcp`. Если программа её не находит, укажи полные пути, как в [инструкции](docs/install-with-an-agent.md#4-connect-it-to-the-client) (на английском).
 
 Если нужны не все магазины, добавь `--stores`:
 
@@ -246,7 +256,8 @@ npm run release  # делает два файла релиза в out/
 Подробнее, на английском:
 
 - [docs/design.md](docs/design.md): правила сервера, особенности сайтов, проверки и таблица всех файлов;
-- [docs/decisions/](docs/decisions/README.md): какие решения приняты и почему.
+- [docs/decisions/](docs/decisions/README.md): какие решения приняты и почему;
+- [AGENTS.md](AGENTS.md): правила для агентов, которые меняют код.
 
 Раньше были три отдельных сервера: [edostavka-mcp](https://github.com/BozorgVlad/edostavka-mcp), [gippo-market-mcp](https://github.com/BozorgVlad/gippo-market-mcp) и [greendostavka-mcp](https://github.com/BozorgVlad/greendostavka-mcp). Они работают и используют те же файлы входа, но не подключай такой сервер к магазину, который уже обслуживает этот: он не знает о защите от одновременных изменений.
 
