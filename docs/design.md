@@ -26,6 +26,7 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 | `search_products` | `queries`, `stores?`, `limit?`, `page?`, `sort?` | all by default |
 | `get_product` | `store`, `id` | one |
 | `compare_basket` | `items`, `stores?`, `find?` | all by default |
+| `get_shelf_prices` | `store`, `items`, `allChains?` | one, required; only with `--shelf-prices` |
 | `get_cart` | `stores?`, `earlier?` | all by default |
 | `update_cart` | `store`, and `items`, `replace` or `restore` | one, required |
 | `get_orders` | `stores?`, `last?` | all by default |
@@ -39,7 +40,7 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 - A product id is always a string. The server checks its format for the given store.
 - Gippo's ids have 36 characters, so the model gets a short one, `g` and up to 8 digits, always the same for a product. `~/.beldostavki-mcp/gippo-ids.txt` leads back to the long one. An id that is not there is refused, and the agent searches again. If two products would get the same short id, the second keeps its long one.
 - Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
-- Names, descriptions and input schemas of all tools together stay under 9,700 characters, because they are in the context of every conversation. A test checks this.
+- Names, descriptions and input schemas of all tools together stay under 9,700 characters, because they are in the context of every conversation. `get_shelf_prices`, which is off by default, may add 1,700. A test checks both.
 
 ### Connecting a single store
 
@@ -227,7 +228,7 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 - Brand, size, percentage and name words were tried on 165 Green products against 1,025 from Gippo, with barcodes as the answer key. The rule gave a single product 52 times and it was the right one 46 times. The errors were mostly another variety of the same brand. This is why the server returns candidates and does not decide.
 - In 20 searches on Edostavka, about 10 products were really sold there, judged by name. The rule returned 8 of them. The other 2 were multipacks, which the size rule now covers.
 - Prices of 50 picks (2026-12-24): Green 2 seconds in one request, Gippo about 8 seconds with one card each, read one after another. The server now reads three at once there. Edostavka also needs one card each, usually 0.5 seconds but at times 5, so 50 cards may not fit into one call. Products of a search made in the last 5 minutes need no request, and a repeated call goes on where the first one stopped. Gippo and Green read their prices again.
-- InfoPrice.by finds Evroopt shelf prices by barcode, but its product numbers are not Edostavka's, the prices are from physical stores, and its API uses its own site's key. It is not used.
+- InfoPrice.by finds Evroopt shelf prices by barcode, but its product numbers are not Edostavka's and the prices are from physical stores. It is not used here, only by `get_shelf_prices`.
 
 ### Delivery terms seen on 2026-12-25
 
@@ -242,6 +243,27 @@ These numbers are not in the code. The server reads them from the site and treat
 - **Gippo** gives them with the cart. Orders above 20 kg cost more there, which `compare_basket` does not count.
 - **Green** gives them in the profile, in kopecks, for delivery but not for pickup. The profile can also name a reduced cost from some sum. Only a reduced cost of zero has been seen; with any other the price is treated as unknown.
 - **Edostavka** has the price of the next slot in the profile (`earliestDelivery.deliveryPrice`) and the express price in the cart. The minimum order is `minOrderAmount` of each slot in `GET basket/slots` (needs a login; lists `standard` and `express`; `0` means no minimum). The answer is about 58 KB for 328 slots, so only the distinct minimums per type are returned to the model. `POST basket/set-slot` changes the user's choice and is never called.
+
+## get_shelf_prices
+
+It is offered only when the server is started with `--shelf-prices`. It compares products of one store with the shelf of the same chain, or of all chains with `allChains`. The shelf prices come from Infoprice.by. Why it is built so is in [decision 23](decisions/0023-shelf-prices-from-infoprice.md).
+
+- Input: a store and up to 50 products with `id`, `quantity` (1 by default) and, in the second call, `pick`.
+- `goods` are counted: found by barcode (`shelfName` tells what was found) or picked. `totals` has a line for each chain over the goods that it has: `inStore`, `onShelf`, `difference`, the shop and the days of the prices. `promo` names the chains where the price is a promotion.
+- `choose` lists goods with up to three candidates and their prices for one piece. They are never counted. The rules are those of `compare_basket`: brand, size and percentage.
+- A barcode counts only if it gives one product whose size and percentage do not contradict, because the answer does not repeat the code. Green needs a product card for each code. If a card cannot be read, the goods are looked for by name.
+- `notFound`, `soldByWeight`, `failed` and `notAttempted` name the rest. Goods sold by weight are not looked for, because Infoprice has packed goods only.
+- If Infoprice refuses or goes silent, it gets no more requests in that call. What was found stays, and `stopped` has the reason.
+
+**How Infoprice behaves** (2026-12-26)
+
+- `POST https://api.infoprice.by/InfoPrice.Goods` answers without a login or cookies, and with an empty key. It refuses a request that lacks some of the fields that its page sends. One field name, `CompareСontractorId`, has a Cyrillic С.
+- `Search` takes words or a barcode. A page has about 45 goods; only the first one is read.
+- Prices are texts, dates are `22.12.2026`, and `IsPromotionalPrice` is -1 for a usual price.
+- It has one shop of each chain. "Emall.by ПВЗ" among the chains is a pickup point of an online store.
+- Some queries without real words end in `Null or empty full-text predicate.` instead of JSON.
+
+**Tokens**, at about 1.55 characters per token, as counted in real sessions with this server: for 20 goods of Edostavka the first answer takes about 2,200 tokens and the second about 700. With all chains the second takes about 1,300.
 
 ## Cart
 
@@ -290,7 +312,7 @@ A login is saved under the same lock, so a login in another client cannot split 
 
 Some clients give up after about 60 seconds, and adding 50 new products to Gippo can take about 150 requests, so a call must be able to stop cleanly.
 
-- Edostavka gets one request at a time, Gippo and Green up to three reads at once. Writes always go one by one.
+- Edostavka and Infoprice get one request at a time, Gippo and Green up to three reads at once. Writes always go one by one.
 - One request has 10 seconds.
 - Reads start no request after 45 seconds, so a reading call ends within 55.
 - Writes start none after 35, the wait for the lock included. Then the cart is checked, and the check starts no request after 48, so a change ends within 58.
@@ -416,10 +438,11 @@ Node.js 22+, TypeScript, two dependencies: `@modelcontextprotocol/server` and `z
 |---|---|
 | `src/index.ts` | startup |
 | `src/server.ts` | tool definitions |
-| `src/stores-flag.ts` | the `--stores` flag |
+| `src/flags.ts` | the flags `--stores` and `--shelf-prices` |
+| `src/shelf.ts` | `get_shelf_prices`: requests to Infoprice, pairs and sums |
 | `src/stores/types.ts` | shared product, cart and store types |
 | `src/stores/edostavka.ts`, `gippo.ts`, `green.ts` | site requests and mapping to the shared types |
-| `src/stores/site-api.ts` | HTTP client of Gippo and Green |
+| `src/stores/site-api.ts` | HTTP client of Gippo, Green and Infoprice |
 | `src/stores/edostavka-api.ts`, `edostavka-pause.ts` | HTTP client of Edostavka: guest session, pacing, cache, pause after a block |
 | `src/stores/shared.ts` | helpers that keep the three stores alike |
 | `src/stores/view.ts` | which product fields the model sees |

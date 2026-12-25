@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { parseStores } from "../src/stores-flag.js";
+import { parseFlags } from "../src/flags.js";
 
 const entry = join(import.meta.dirname, "../src/index.js");
 
@@ -34,6 +34,7 @@ async function withServer(args: string[], work: (request: (method: string, param
 }
 
 test("--stores limits the stores and refuses unknown names", () => {
+  const parseStores = (args: string[]) => parseFlags(args).stores;
   assert.deepEqual(parseStores([]), ["edostavka", "gippo", "green"]);
   assert.deepEqual(parseStores(["--stores", "green,gippo"]), ["gippo", "green"]);
   assert.deepEqual(parseStores(["--stores=edostavka"]), ["edostavka"]);
@@ -74,6 +75,20 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
     const basket = await request("tools/call", { name: "compare_basket", arguments: { items: [{ name: "молоко", picks }] } });
     assert.equal(basket.isError, true);
     assert.match(basket.content[0].text, /not an id of gippo/);
+  }));
+
+test("shelf prices are offered only with their flag", { timeout: 20_000 }, () =>
+  withServer(["--shelf-prices"], async (request) => {
+    assert.deepEqual([parseFlags([]).shelfPrices, parseFlags(["--shelf-prices", "--stores", "green"]).shelfPrices], [false, true]);
+    const { tools } = await request("tools/list", {});
+    const tool = tools.find((t: any) => t.name === "get_shelf_prices");
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.doesNotMatch(JSON.stringify(tool), /anyOf|oneOf|\$ref|exclusiveM/);
+    const size = JSON.stringify({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }).length;
+    assert.ok(size < 1_700, `${size} characters`);
+    const wrong = await request("tools/call", { name: "get_shelf_prices", arguments: { store: "gippo", items: [{ id: "149747" }] } });
+    assert.equal(wrong.isError, true);
+    assert.match(wrong.content[0].text, /not an id of gippo/);
   }));
 
 test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>

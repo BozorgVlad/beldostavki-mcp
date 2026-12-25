@@ -1,4 +1,4 @@
-import { LABEL, type StoreName } from "./stores/types.js";
+import { LABEL, type SourceName, type StoreName } from "./stores/types.js";
 
 export type Status = "failed" | "login_required" | "address_required" | "busy" | "not_attempted" | "unknown";
 
@@ -12,7 +12,7 @@ export class ShopError extends Error {
 
 /** The site did not answer. Whether it applied the request is unknown. */
 export class Unreachable extends ShopError {
-  constructor(store: StoreName, message = `${LABEL[store]} is not responding. The internet connection or the store may be down.`) {
+  constructor(store: SourceName, message = `${LABEL[store]} is not responding. The internet connection or the store may be down.`) {
     super(message);
   }
 }
@@ -21,7 +21,7 @@ const minskTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Minsk", h
 
 /** The site refuses requests from programs. Everything that stops when the site is unreachable stops here too. */
 export class Blocked extends Unreachable {
-  constructor(store: StoreName, readonly until?: number) {
+  constructor(store: SourceName, readonly until?: number) {
     super(
       store,
       `${LABEL[store]} is not accepting requests from this server: the site requires a browser check or limits requests. ` +
@@ -33,7 +33,7 @@ export class Blocked extends Unreachable {
 
 export class LoginRequired extends ShopError {
   override readonly status = "login_required";
-  constructor(store: StoreName) {
+  constructor(store: SourceName) {
     super(
       `${LABEL[store]} needs a login. Tell the user that a browser window will open, then call login with store "${store}". ` +
         "Never ask for a token, phone number or code in the chat.",
@@ -49,7 +49,7 @@ export const ifSignedIn = <T>(work: Promise<T>): Promise<T | undefined> =>
   });
 
 export class SiteChanged extends ShopError {
-  constructor(store: StoreName, detail: string) {
+  constructor(store: SourceName, detail: string) {
     super(`${LABEL[store]} gave an unexpected answer (${detail}). The site may have changed.`);
   }
 }

@@ -1,7 +1,7 @@
 import { Blocked, LoginRequired, NotAttempted, Unreachable } from "../errors.js";
 import { sessions } from "../session.js";
 import { dataOf } from "./shared.js";
-import type { StoreName } from "./types.js";
+import type { SourceName } from "./types.js";
 
 export const USER_AGENT = "grocery-mcp/0.1 (unofficial)";
 export const REQUEST_MS = 10_000;
@@ -22,7 +22,7 @@ export async function textOf(res: Response): Promise<string> {
 }
 
 export interface Site {
-  store: StoreName;
+  store: SourceName;
   /** The only origin that may get the login. */
   base: string;
   headers: Record<string, string>;
@@ -41,14 +41,14 @@ export interface CallOptions {
   signal?: AbortSignal | undefined;
 }
 
-/** HTTP access to Gippo and Green: login, errors. Knows nothing about products. */
+/** HTTP access to Gippo, Green and Infoprice: login, errors. Knows nothing about products. */
 export class SiteApi {
   readonly #lanes: Promise<unknown>[] = Array(AT_ONCE).fill(Promise.resolve());
   #calls = 0;
 
   constructor(
     private readonly site: Site,
-    private readonly getSession: () => string | undefined = sessions[site.store].read,
+    private readonly getSession: () => string | undefined = site.store === "infoprice" ? () => undefined : sessions[site.store].read,
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 

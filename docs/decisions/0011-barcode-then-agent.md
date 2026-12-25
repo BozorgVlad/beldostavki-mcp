@@ -22,7 +22,11 @@ Candidates are never counted in a sum. The agent picks one by name. Goods picked
 - The rule by brand, size, percentage and words was tried on 165 Green products, with barcodes as the answer. It named a single product 52 times and was right 46 times. The mistakes were mostly another variety of the same brand, which a reader of the name sees at once. So the server offers and does not decide.
 - People buy the same goods again, so confirmed pairs make later comparisons exact.
 - Nutrition facts were tried too: often missing, and equal for different flavours.
-- InfoPrice.by finds Evroopt prices by barcode, but its product numbers are not Edostavka's, its prices are from physical stores, and its interface uses the key of its own site.
+- InfoPrice.by finds Evroopt prices by barcode, but its product numbers are not Edostavka's and its prices are from physical stores. It was looked at again on 2026-12-26, with the same result. Since then it answers another question, what the shelf costs: see [23](0023-shelf-prices-from-infoprice.md).
+  - It is alive: 127,044 products, one shop in Minsk for each chain, most prices two to five days old and some older.
+  - Its prices are mostly right. In a small sample of milk, oil and buckwheat, paired by name, 11 of 14 were equal to those of Gippo and 7 of 8 to those of Green. The rest differed by 6 to 9% in Gippo and by 0.01 in Green.
+  - Edostavka's prices are not those of the Evroopt shelf, so these cannot stand in for its own. Of 95 goods paired by name, 71 were dearer in Edostavka, 5 equal and 19 cheaper, with a median of 11% dearer. Dairy was steadily 10 to 15% dearer, tea and crisps more, and coffee mostly equal or cheaper. One shop, prices three to four days older.
+  - The search takes a barcode, but the answer has neither the barcode nor Edostavka's product number. Goods would still have to be matched by name.
 
 ## Consequences
 

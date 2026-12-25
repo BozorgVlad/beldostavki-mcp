@@ -2,7 +2,9 @@ import type { Failure, ShopError } from "../errors.js";
 
 export const STORES = ["edostavka", "gippo", "green"] as const;
 export type StoreName = (typeof STORES)[number];
-export const LABEL: Record<StoreName, string> = { edostavka: "Edostavka", gippo: "Gippo", green: "Green" };
+/** Where data comes from: a store, or the site that knows shelf prices only. */
+export type SourceName = StoreName | "infoprice";
+export const LABEL: Record<SourceName, string> = { edostavka: "Edostavka", gippo: "Gippo", green: "Green", infoprice: "Infoprice" };
 
 export const SORT_NAMES = ["relevance", "cheap", "expensive", "rating", "popular"] as const;
 export type Sort = (typeof SORT_NAMES)[number];

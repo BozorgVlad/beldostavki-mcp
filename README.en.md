@@ -34,6 +34,14 @@ claude mcp add --scope user beldostavki -- beldostavki-mcp --stores gippo,green
 
 The names of the stores are `edostavka`, `gippo` and `green`.
 
+To compare a cart with prices on the shelf, add `--shelf-prices`:
+
+```bash
+claude mcp add --scope user beldostavki -- beldostavki-mcp --shelf-prices
+```
+
+This turns on one more tool, which asks [Infoprice.by](https://infoprice.by). It is not available in the extension for Claude Desktop.
+
 ## First requests
 
 Just ask in your own words, in any language. Search works at once. For carts and past orders the agent opens a page where you sign in to the store yourself.
@@ -55,6 +63,7 @@ Then open the store's site and check out there.
 | `search_products` | searches one or more stores, up to 20 queries per call | not needed |
 | `get_product` | product card: description, storage, stock, link; in Edostavka also ingredients and reviews | not needed |
 | `compare_basket` | prices one shopping list in several stores; not offered with a single store | not needed, but without it the delivery price may be missing |
+| `get_shelf_prices` | what the same goods cost on the shelf; only with `--shelf-prices` | not needed |
 | `get_cart` | carts with totals and known delivery terms | needed |
 | `update_cart` | sets quantities in the cart of one store, replaces the whole cart or brings an earlier one back, and then reports what it really holds | needed, and an address too |
 | `get_orders` | products of past orders | needed |
@@ -104,6 +113,15 @@ Sums are recounted to equal amounts, so a smaller pack does not look cheaper. A 
 For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then by a substitute you approved before. Otherwise it offers up to three similar products, which are never counted.
 
 If a pair was remembered wrongly, a later exact pick replaces it. To forget all pairs, delete `matches.json`.
+
+### Prices on the shelf
+
+Delivery and shop do not always charge the same. In a check on 2026-12-26 Edostavka was dearer than the Evroopt shelf for 71 of 95 goods, by 11% in the median. With `--shelf-prices` you can ask "how much more do I pay than in the shop?" about your cart, or "which chain has all this cheapest?".
+
+- Goods of Gippo and Green are found by barcode, those of Edostavka by name: the agent picks the pair, so look through the list.
+- The difference covers only the goods that were found, and the agent says how many. Fresh goods sold by weight are not there.
+- The prices come from one shop of each chain in Minsk and are usually two to five days old, so the difference is approximate. Delivery is not in it.
+- Infoprice gets the names or barcodes of the goods, but no login or address.
 
 ### Cart
 
@@ -158,7 +176,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 | one tool call | up to a minute; the agent continues a long list with the next call |
 | sign-in page | 10 minutes, 5 SMS (no more than one a minute) and 5 attempts at the code |
 | phone number | Belarusian mobile only: 25, 29, 33, 44 |
-| requests to a site at once | Edostavka: one, and no more than two a second; Gippo and Green: up to three |
+| requests to a site at once | Edostavka: one, and no more than two a second; Gippo and Green: up to three; Infoprice: one |
 
 **What can go wrong**
 
@@ -189,6 +207,7 @@ The main files in `src/`:
 | `server.ts` | tool definitions |
 | `stores/edostavka.ts`, `gippo.ts`, `green.ts` | requests to the stores |
 | `basket.ts`, `compare.ts`, `match.ts` | comparing a list and finding the same product |
+| `shelf.ts` | prices on the shelf from Infoprice |
 | `cart.ts`, `snapshots.ts`, `lock.ts` | changing a cart, earlier carts, protection from changes at the same time |
 | `login/` | the sign-in page and the window for Edostavka |
 

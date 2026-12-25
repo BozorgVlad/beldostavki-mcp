@@ -4,7 +4,8 @@ import { LoginAttempt } from "./login/attempt.js";
 import { loginEdostavka, removeOldProfiles } from "./login/edostavka.js";
 import { SMS_SITES, smsLogin } from "./login/sms.js";
 import { createServer } from "./server.js";
-import { parseStores } from "./stores-flag.js";
+import { type Flags, parseFlags } from "./flags.js";
+import { Infoprice } from "./shelf.js";
 import { Edostavka } from "./stores/edostavka.js";
 import { Gippo } from "./stores/gippo.js";
 import { Green } from "./stores/green.js";
@@ -19,15 +20,16 @@ const attempts: Record<StoreName, LoginAttempt> = {
   green: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.green, stopping.signal, onUrl)),
 };
 
-let enabled: StoreName[];
+let flags: Flags;
 try {
-  enabled = parseStores(process.argv.slice(2));
+  flags = parseFlags(process.argv.slice(2));
 } catch (e) {
   console.error((e as Error).message);
   process.exit(1);
 }
 // The client ends the session by closing stdin.
 process.stdin.once("end", () => stopping.abort());
-serveStdio(() => createServer(enabled, shops, attempts));
+const infoprice = flags.shelfPrices ? new Infoprice() : undefined;
+serveStdio(() => createServer(flags.stores, shops, attempts, undefined, infoprice));
 // Without retries, so that a locked file does not delay the first answer; the next login tries again.
-if (enabled.includes("edostavka")) removeOldProfiles(0);
+if (flags.stores.includes("edostavka")) removeOldProfiles(0);

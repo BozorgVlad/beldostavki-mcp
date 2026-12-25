@@ -1,5 +1,5 @@
 import { failure, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
-import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryResult, type StoreName } from "./types.js";
+import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryResult, type SourceName, type StoreName } from "./types.js";
 
 /** 38.83 * 2.5 * 3 is 291.22499… in floating point, but 291.23 in the shop. */
 export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
@@ -17,7 +17,7 @@ export function clean(value: unknown, max = 1_500): string | undefined {
 }
 
 /** A missing list means the site changed. Never show it as "nothing found". */
-export function list<T>(store: StoreName, value: T[] | null | undefined, name: string): T[] {
+export function list<T>(store: SourceName, value: T[] | null | undefined, name: string): T[] {
   if (!Array.isArray(value)) throw new SiteChanged(store, `no ${name}`);
   return value;
 }
@@ -122,7 +122,7 @@ export async function eachOrder<T>(raw: T[], dateOf: (raw: T) => string | undefi
 }
 
 /** The data of an answer, or why there is none. */
-export function dataOf(store: StoreName, { status, ok, text }: { status: number; ok: boolean; text: string }, messageOf: (data: any) => unknown): unknown {
+export function dataOf(store: SourceName, { status, ok, text }: { status: number; ok: boolean; text: string }, messageOf: (data: any) => unknown): unknown {
   let data: unknown;
   try {
     data = JSON.parse(text);

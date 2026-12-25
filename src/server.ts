@@ -8,10 +8,11 @@ import type { LoginAttempt } from "./login/attempt.js";
 import { withLock } from "./lock.js";
 import { createPreferences, editRules } from "./preferences.js";
 import { createSnapshots, type Snapshot } from "./snapshots.js";
+import { type Infoprice, shelfPrices } from "./shelf.js";
 import type { Edostavka } from "./stores/edostavka.js";
 import { type AddressStore, LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchText } from "./stores/view.js";
-import { basketText, cell, storesText, updateText } from "./text.js";
+import { asText, basketText, cell, storesText, updateText } from "./text.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute: no reading request starts after this, and one request takes at most 10 seconds. */
@@ -47,7 +48,7 @@ async function askOne<T extends object>(work: () => Promise<T>, failed: (result:
 
 export interface Shops extends Record<StoreName, Store> { edostavka: Edostavka; gippo: AddressStore; green: AddressStore }
 
-export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>, lock = withLock) {
+export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>, lock = withLock, infoprice?: Infoprice) {
   /** Several stores in parallel. A failed one never hides the others. */
   async function askAll<T extends object>(names: StoreName[], work: (shop: Store, name: StoreName) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
     const stores = Object.fromEntries(
@@ -176,6 +177,31 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
           (result) => noneOk(result.stores),
           (result) => withRules(basketText(result)),
         ),
+    );
+  }
+
+  if (infoprice) {
+    server.registerTool(
+      "get_shelf_prices",
+      {
+        title: "Prices on the shelf",
+        description:
+          "Compares products of one store, such as its whole cart, with prices on the shelf of the same chain, from Infoprice. Only when the user asks what ordering costs them more than going to the shop. " +
+          "Goods with the same barcode are counted at once. For the others choose has candidates: pick only the same brand, variety and size, then call again once with all goods, those with a barcode too. " +
+          "difference is how much more the store takes than the shelf for the goods that the chain has, without delivery: name the delivery price of get_cart apart. " +
+          "Tell the user how many goods were counted, the shop and the dates in checked: it is one shop in Minsk, days ago, so the difference is approximate. promo names chains where the price is a promotion. " +
+          "Fresh goods sold by weight are not there. For notAttempted repeat the same call." + DATA,
+        inputSchema: z.object({
+          store,
+          items: z
+            .array(z.object({ id: z.string(), quantity: z.number().int().min(1).max(999).default(1), pick: z.string().optional().describe("From its candidates") }))
+            .min(1)
+            .max(50),
+          allChains: z.boolean().default(false).describe("true shows other chains too: where it is cheapest"),
+        }),
+        annotations: read,
+      },
+      ({ store: name, items, allChains }, ctx) => askOne(() => shelfPrices(name, shops[name], infoprice, items, inTime(ctx.mcpReq.signal), allChains), undefined, asText),
     );
   }
 
