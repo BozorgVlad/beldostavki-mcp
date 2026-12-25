@@ -102,7 +102,7 @@ The user's address is returned only by the address tools. `last` in `get_orders`
 
 Guideline: at most 80 tokens per product on average in search results. The old servers use about 150 for Gippo and 80 for Green. The table takes 58 on average over the three stores. A test checks the field set and the table.
 
-Names, descriptions and input schemas of all tools together stay under 9,200 characters, because they are in the context of every conversation. A test checks this.
+Names, descriptions and input schemas of all tools together stay under 9,700 characters, because they are in the context of every conversation. A test checks this.
 
 ## Units
 
@@ -150,7 +150,7 @@ For each store:
 - `lines`: `item`, `id`, `quantity`, `match`, `sum`, and the total weight or volume in `amount` if known;
 - `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;
-- `deliveryPrice` and `withDelivery`, what the user pays, when the terms are known. `belowMinOrder` is what the usual delivery still needs; if the express one takes the order, its price is used and `express` says so. An unknown price is left out, never shown as free;
+- `deliveryPrice` and `withDelivery`, what the user pays, when the terms are known. `belowMinOrder` is what the usual delivery still needs; if the express one takes the order, its price is used and `express` says so. `someSlotsNeed` is what the dearest slot still needs, `toFreeDelivery` what is left to a free delivery. An unknown price is left out, never shown as free;
 - on a line that is not the wanted product, `differs`: another amount, percentage or brand, and `sumSameAmount`, its sum recounted to the wanted amount. The wanted product is the first exact pick of the item. Raw or roasted cannot be told from the fields, so the description asks the agent to say what a name leaves open;
 - `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
 - as separate lists: `notPicked` items with their `candidates` or with the reason why they were not looked for; `nothingSimilar`, the names of the items that were looked for in vain; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;

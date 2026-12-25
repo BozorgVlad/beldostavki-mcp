@@ -81,16 +81,18 @@ test("a split goes by prices without a card, and by exact prices per kilogram", 
 test("the delivery costs its price, nothing from a sum on, or as much as the express one", () => {
   const fee = (goods: number, terms: Parameters<typeof feeFor>[1]) => plain(feeFor(goods, terms));
   assert.deepEqual(fee(10, null), {});
-  assert.deepEqual(fee(54.99, { price: 4.99, freeFrom: 55 }), { deliveryPrice: 4.99, withDelivery: 59.98 });
+  assert.deepEqual(fee(54.99, { price: 4.99, freeFrom: 55 }), { deliveryPrice: 4.99, toFreeDelivery: 0.01, withDelivery: 59.98 });
   assert.deepEqual(fee(55, { price: 4.99, freeFrom: 55 }), { deliveryPrice: 0, withDelivery: 55 });
   // Unknown is not free.
   assert.deepEqual(fee(10, { freeFrom: 55 }), {});
   const edostavka = { price: 0, minOrder: [79, 99], express: { price: 11.99, minOrder: [0] } };
-  assert.deepEqual(fee(79, edostavka), { deliveryPrice: 0, withDelivery: 79 });
+  assert.deepEqual(fee(79, edostavka), { deliveryPrice: 0, someSlotsNeed: 20, withDelivery: 79 });
   assert.deepEqual(fee(70, edostavka), { deliveryPrice: 11.99, express: true, belowMinOrder: 9, withDelivery: 81.99 });
   assert.deepEqual(fee(70, { price: 0, minOrder: [79] }), { belowMinOrder: 9 });
   assert.deepEqual(fee(70, { price: 0, minOrder: [79], express: { price: 5, minOrder: [75] } }), { belowMinOrder: 9 });
   assert.deepEqual(fee(10, { express: { price: 5, minOrder: [30] } }), { belowMinOrder: 20 });
+  assert.deepEqual(fee(85, { price: 0, minOrder: [79, 99] }), { deliveryPrice: 0, someSlotsNeed: 14, withDelivery: 85 });
+  assert.deepEqual(fee(53, { price: 4.99, freeFrom: 55 }), { deliveryPrice: 4.99, toFreeDelivery: 2, withDelivery: 57.99 });
   assert.deepEqual(fee(70, { express: { price: 11.99, minOrder: [0] } }), { deliveryPrice: 11.99, express: true, withDelivery: 81.99 });
   assert.deepEqual(fee(90, { minOrder: [79], express: { price: 11.99 } }), {});
 });

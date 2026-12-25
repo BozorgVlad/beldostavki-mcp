@@ -70,7 +70,7 @@ test("each store gets its lines, totals and delivery terms", async () => {
   const green = fakeStore({ goods: [product("1", 3)] });
   const { stores, compared, split } = await compare({ gippo, green }, [item("молоко", pick("gippo", "a", "exact", 2), pick("green", "1", "similar")), item("сыр", pick("gippo", "gone"), pick("green", "404"))]);
   assert.deepEqual(stores.gippo, {
-    status: "ok", goodsTotal: 4, deliveryPrice: 5, withDelivery: 9, delivery: { price: 5, freeFrom: 60 },
+    status: "ok", goodsTotal: 4, deliveryPrice: 5, toFreeDelivery: 56, withDelivery: 9, delivery: { price: 5, freeFrom: 60 },
     lines: [{ item: "молоко", id: "a", quantity: 2, match: "exact", sum: 4 }],
     unavailable: [{ item: "сыр", id: "gone", name: "Товар gone", reason: "out of stock" }],
   });

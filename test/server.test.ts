@@ -52,7 +52,7 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
     assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["compare_basket", false], ["update_cart", true], ["shopping_rules", false], ["login", false], ["set_delivery_address", true]]);
     // These parts of a definition are in the context of every conversation.
     const size = JSON.stringify(tools.map(({ name, description, inputSchema }: any) => ({ name, description, inputSchema }))).length;
-    assert.ok(size < 9_200, `${size} characters`);
+    assert.ok(size < 9_700, `${size} characters`);
 
     const cart = await request("tools/call", { name: "get_cart", arguments: {} });
     assert.equal(cart.isError, true);

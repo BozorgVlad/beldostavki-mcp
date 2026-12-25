@@ -112,10 +112,14 @@ export function feeFor(goods: number, terms: Delivery | null | undefined) {
   // Too little for the usual delivery, or there is none now.
   const byExpress = (missing || !usual) && express?.price !== undefined && !lacks(express.minOrder);
   const deliveryPrice = byExpress ? express.price : missing ? undefined : fee;
+  const usualWay = usual && !missing;
   return {
     deliveryPrice,
     express: byExpress ? true : undefined,
     belowMinOrder: missing || undefined,
+    // Some slots ask for more than the cheapest one does.
+    someSlotsNeed: (usualWay && lacks(minOrder?.slice(-1))) || undefined,
+    toFreeDelivery: usualWay && fee && freeFrom !== undefined ? round2(freeFrom - goods) : undefined,
     withDelivery: deliveryPrice === undefined ? undefined : round2(goods + deliveryPrice),
   };
 }
