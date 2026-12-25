@@ -19,6 +19,7 @@ const product = { id: "1", name: "Молоко", price: 2, byWeight: false, avai
 async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }) {
   const asked: unknown[][] = [];
   const shop = {
+    checkout: "Sign in.",
     isId: () => true,
     signedIn: async () => true,
     forgetSearches: () => asked.push(["forget"]),
@@ -27,7 +28,7 @@ async function call(name: string, args: object, cart: Record<string, number> = {
     products: async (ids: string[]) => ({ products: ids.map(() => ({ value: product })) }),
     delivery: async () => null,
     orders: async (last: number) => (asked.push(["orders", last]), []),
-    cart: async () => ({ items: Object.entries(cart).map(([id, quantity]) => ({ id, name: "Молоко", quantity })), cartUrl: "" }),
+    cart: async () => ({ items: Object.entries(cart).map(([id, quantity]) => ({ id, name: "Молоко", quantity })), goodsTotal: 40, delivery: { price: 5, freeFrom: 60 }, cartUrl: "" }),
     put: async (amounts: { id: string; quantity: number }[]) => amounts.map((a) => ({ value: (cart[a.id] = a.quantity) })),
     remove: async (ids: string[]) => ids.map((id) => ({ value: delete cart[id] })),
   } as any;
@@ -64,8 +65,11 @@ test("a cart can be replaced and brought back in a later call", async () => {
   assert.deepEqual(cart, { 3: 1 });
   const undo = /^undo: (\w+)$/m.exec(change.text)![1]!;
   const { text } = await call("get_cart", { stores: ["green"], earlier: true }, cart);
-  assert.match(text, new RegExp(`^earlier:\nid\\|time\\|products\n${undo}\\|\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\|2$`, "m"));
+  assert.match(text, new RegExp(`^earlier:\nid\\|time\\|products\\|goodsTotal\n\\w+\\|[-\\d: ]+\\|1\\|40\n${undo}\\|\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\|2\\|40$`, "m"));
   assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, cart)).text, /earlier/);
+  // Both ways to see a cart say what it costs and how to get to it.
+  for (const shown of [text, change.text]) assert.match(shown, /^deliveryPrice: 5\ntoFreeDelivery: 20\nwithDelivery: 45\n(cartUrl: \n)?checkout: Sign in\.$/m);
+  assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, {})).text, /checkout|withDelivery/);
   const back = await call("update_cart", { store: "green", restore: undo }, cart);
   assert.deepEqual(cart, { 1: 2, 2: 5 });
   assert.match(back.text, /^removed: 3 Молоко$/m);
@@ -83,6 +87,7 @@ test("rules of the user stand above what is found, until they are removed", asyn
   assert.match((await call("search_products", { queries: ["кешью"], stores: ["green"] })).text, /^rules of the user: кешью только жареный\n# green/);
   const items = [{ name: "молоко", picks: [{ store: "green", id: "1", quantity: 1, match: "exact" }] }];
   assert.match((await call("compare_basket", { items })).text, /^rules of the user: кешью/);
+  assert.match((await call("get_orders", { stores: ["green"] })).text, /^rules of the user: кешью только жареный\n# green/);
   const wrong = await call("shopping_rules", { remove: ["кешью"] });
   assert.ok(wrong.isError && /exactly as in the list: кешью только жареный/.test(wrong.text));
   assert.equal((await call("shopping_rules", { remove: ["кешью только жареный"] })).text, '{"rules":[]}');

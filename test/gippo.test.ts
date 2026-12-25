@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { SiteApi } from "../src/stores/site-api.js";
 import { LoginRequired, SiteChanged } from "../src/errors.js";
 import { GIPPO, Gippo } from "../src/stores/gippo.js";
+import { forCheckout } from "../src/cart.js";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
@@ -236,6 +237,26 @@ test("prices of many products are read one by one, a missing one keeps the other
   const coded = fakeSite({ intercept: (r) => (r === "GET guest/shop/products/a" ? json(product("a", {}, { barcode: "4810000000011" })) : undefined) });
   const [first] = (await coded.shop.products(["a"])).products;
   assert.deepEqual(first && "value" in first && first.value.barcodes, ["4810000000011"]);
+});
+
+test("the fee of a cart is what the site charges for it", async () => {
+  const fees = async (products_total: unknown, delivery_cost: unknown, freeFrom: unknown = 60) => {
+    const data = { market: { id: 22 }, address: { id: "home" }, products: [{ ...product("a"), markets: [], basket: { qty: 1 } }], products_total, package_cost: 0.5, delivery_cost };
+    const { shop } = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data, current_free_delivery_min_total: freeFrom }) : undefined) });
+    const { deliveryPrice, toFreeDelivery, withDelivery }: Record<string, unknown> = forCheckout(shop, await shop.cart());
+    return [deliveryPrice, toFreeDelivery, withDelivery];
+  };
+  assert.deepEqual(await fees(40.5, 5), [5, 20, 45]);
+  assert.deepEqual(await fees(70.5, 0), [0, undefined, 70]);
+  // The bag may be what makes it free.
+  assert.deepEqual(await fees(60.2, 0), [0, undefined, 59.7]);
+  // Heavy orders are charged for whatever they cost.
+  assert.deepEqual(await fees(70.5, 7), [7, undefined, 77]);
+  // Unknown is not free, and text is not added to a number.
+  for (const cost of [null, "5.00", undefined]) assert.deepEqual(await fees(40.5, cost, "60"), [undefined, undefined, undefined]);
+  assert.match(fakeSite().shop.checkout, /sign in at cartUrl with the same phone number/);
+  const text = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: "5.00" }, current_free_delivery_min_total: "60", regular_delivery_cost: "5.00" }) : undefined) });
+  assert.equal(await text.shop.delivery(), null);
 });
 
 test("delivery terms do not show the free delivery of another cart as the price", async () => {

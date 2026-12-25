@@ -132,6 +132,7 @@ test("the cart keeps bags apart and hides the address", async () => {
   assert.deepEqual(cart.bags, [{ id: "99", name: "Пакет-майка (39/9,5-60,23мкм) белый", quantity: 1, sum: 0.29 }]);
   assert.equal(cart.goodsTotal, 2.5);
   assert.equal(cart.delivery, null);
+  assert.match(fakeSite().shop.checkout, /same phone number.*header.*browser is not empty.*private window/);
   assert.doesNotMatch(JSON.stringify(cart), /улица/);
   await assert.rejects(fakeSite({ signedIn: false }).shop.cart(), LoginRequired);
 });

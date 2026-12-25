@@ -1,7 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
 import type { Amount, Cart, Delivery, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -110,6 +110,8 @@ const UNCHECKED = "The delivery address could not be checked, so prices and stoc
 const noteFor = (state: AccountState | undefined) => (state === "ready" ? undefined : state === "no_address" ? NO_ADDRESS : state ? GUEST : UNCHECKED);
 
 export class Edostavka implements Store {
+  readonly checkout = CHECKOUT;
+
   constructor(private readonly api = new EdostavkaApi()) {}
 
   isId(id: string) {
@@ -245,7 +247,7 @@ export class Edostavka implements Store {
     return {
       items: available.map((p) => line(p, number("edostavka", p.quantityInfo?.quantityInBasket, "quantityInBasket"))),
       unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false })) : undefined,
-      goodsTotal: b.basketPrice?.paymentAmount,
+      goodsTotal: known(b.basketPrice?.paymentAmount),
       delivery,
       cartUrl: `${EDOSTAVKA_SITE}/cart`,
       addressRequired: state === "no_address" ? true : undefined,
@@ -278,14 +280,14 @@ export class Edostavka implements Store {
     let price: number | undefined;
     try {
       // The slots have no price, the profile has the one of the next slot.
-      price = (await this.#profile(signal, true))?.earliestDelivery?.deliveryPrice;
+      price = known((await this.#profile(signal, true))?.earliestDelivery?.deliveryPrice);
     } catch (e) {
       if (!(e instanceof ShopError)) throw e;
     }
     return {
-      price: standard.length && typeof price === "number" ? price : undefined,
+      price: standard.length ? price : undefined,
       minOrder: standard.length ? standard : undefined,
-      express: express.length ? { price: expressPrice, minOrder: express } : undefined,
+      express: express.length ? { price: known(expressPrice), minOrder: express } : undefined,
     };
   }
 

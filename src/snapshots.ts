@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { replaceFile, sessions } from "./session.js";
 import type { Cart, StoreName } from "./stores/types.js";
 
-/** A cart as it was before a change. */
+/** A cart as it was before or after a change. */
 export interface Snapshot {
   id: string;
   /** Minsk time. */
@@ -22,7 +22,8 @@ export interface Snapshots {
   save(store: StoreName, cart: Cart, keep?: string): string | undefined;
 }
 
-const KEPT = 10;
+/** For ten changes: each adds the cart after it, and the one before it when somebody else changed the cart meanwhile. */
+const KEPT = 20;
 const minskTime = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Minsk", dateStyle: "short", timeStyle: "short" });
 
 /** Another account must never get this cart. The login itself is not written down. */
@@ -60,12 +61,14 @@ export function createSnapshots(dir = join(homedir(), ".beldostavki-mcp"), owner
         const last = old.at(-1);
         // Calls that change nothing must not push out the carts that matter.
         if (last && JSON.stringify([last.items, last.aside]) === JSON.stringify([items, aside])) return last.id;
-        const snapshot = { id: Date.now().toString(36), owner: ownerOf(store), time: minskTime.format(new Date()), goodsTotal: cart.goodsTotal, items, aside };
+        let id = Date.now();
+        while (old.some((s) => s.id === id.toString(36))) id++;
+        const snapshot = { id: id.toString(36), owner: ownerOf(store), time: minskTime.format(new Date()), goodsTotal: cart.goodsTotal, items, aside };
         const kept = old.filter((s, i) => s.id === keep || i > old.length - KEPT);
         replaceFile(fileOf(store), JSON.stringify([...kept, snapshot]));
         return snapshot.id;
       } catch (e) {
-        console.error("Could not save the cart before the change", e);
+        console.error("Could not save the cart", e);
         return undefined;
       }
     },

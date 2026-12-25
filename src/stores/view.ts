@@ -1,14 +1,16 @@
 import type { Failure } from "../errors.js";
 import { parseSize } from "../size.js";
 import { cell, columnsOf, rowText } from "../text.js";
+import { round3 } from "./shared.js";
 import type { CartLine, Product, SearchResult } from "./types.js";
 
 const letters = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]/g, "");
 
-function packOf(p: Product): string | undefined {
+/** Of one pack, or of several together. */
+function packOf(p: Product, packs = 1): string | undefined {
   if (!p.byWeight) return undefined;
   if (!p.packKg) return "unknown, cannot be ordered";
-  return `${p.packMinKg ? `${p.packMinKg}-` : ""}${p.packKg} kg`;
+  return `${p.packMinKg ? `${round3(p.packMinKg * packs)}-` : ""}${round3(p.packKg * packs)} kg`;
 }
 
 /** Every field must help to choose a product or prevent a mistake. Undefined ones disappear in JSON. */
@@ -86,6 +88,7 @@ export function cartLine(p: Product, quantity: number | undefined, sum: number |
     id: p.id,
     name: p.name,
     quantity,
+    amount: p.packKg && quantity ? packOf(p, quantity) : undefined,
     sum,
     approx: p.byWeight ? true : undefined,
     size: p.byWeight ? pack : parseSize(p.name) ? undefined : p.size,

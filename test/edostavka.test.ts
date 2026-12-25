@@ -88,6 +88,7 @@ test("the cart counts packs and shows the delivery terms of the slots", async ()
   // 7.8 / 2.6 is not exact in floating point.
   assert.deepEqual(cart.items.map((i) => [i.id, i.quantity, i.sum, i.approx]), [["1357000", 1, 3.81, undefined], ["2199017", 3, 7.72, true]]);
   assert.equal(cart.goodsTotal, 11.53);
+  assert.match(shop.checkout, /sign in at cartUrl with the same phone number/);
   assert.deepEqual(JSON.parse(JSON.stringify(cart.delivery)), { minOrder: [79, 89], express: { price: 11.99, minOrder: [0] } });
   assert.doesNotMatch(JSON.stringify(cart), /СЕКРЕТ/);
   assert.ok(seen.every((s) => s.path !== "basket/set-slot"));

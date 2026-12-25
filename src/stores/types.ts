@@ -49,6 +49,8 @@ export interface CartLine {
   name: string;
   /** In pieces or packs. Unknown when the pack size or, for goods set aside, the quantity is not given. */
   quantity?: number;
+  /** What all packs of weighed goods weigh together, for example "3-3.6 kg". */
+  amount?: string | undefined;
   sum?: number;
   /** The store weighs the goods, so the sum may change. */
   approx?: true;
@@ -133,8 +135,8 @@ export interface Store {
    */
   put(amounts: Amount[], before: Cart, signal?: AbortSignal): Promise<Outcome<unknown>[]>;
   remove(ids: string[], before: Cart, signal?: AbortSignal): Promise<Outcome<unknown>[]>;
-  /** What the user must know before opening the site after a change. */
-  readonly cartWarning?: string;
+  /** What the user must know before opening `cartUrl`. */
+  readonly checkout: string;
   /** Delivery terms that do not depend on what is in the cart now; null when the store reports none. */
   delivery(signal?: AbortSignal): Promise<Delivery | null>;
   orders(last: number, signal?: AbortSignal): Promise<Order[]>;
