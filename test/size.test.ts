@@ -27,11 +27,10 @@ test("an unclear size is unknown, not a guess", () => {
   assert.equal(parseSize("Консервы 300г/170г"), undefined);
   assert.equal(parseSize("Банан"), undefined);
   assert.equal(parseSize("Подгузники 9-14 кг, 62 шт"), undefined);
-  assert.equal(parseSize("Сахар 1 000 г"), undefined);
   for (const name of ["Мука в/с №1 500 г", "Barilla № 5 500 г", "Кофе 3 в 1 500 г", "Сыр №5 - 500 г", "Чай 2025 - 0,5 кг"]) assert.deepEqual(parseSize(name), g(500), name);
   // A hostile name must not keep the server busy.
   const began = performance.now();
-  for (const parse of [parseSize, parsePercent, parseRange]) parse("1".repeat(100_000));
+  for (const parse of [parseSize, parsePercent, parseRange]) for (const part of ["1", " ", "1 ", "1-", "№ ", "1 в "]) parse(part.repeat(50_000));
   assert.ok(performance.now() - began < 500);
   assert.equal(parseSize("Чай 10 грамм"), undefined);
   assert.equal(parseSize(undefined), undefined);
@@ -46,4 +45,17 @@ test("percentages, pack ranges and unit prices", () => {
   assert.equal(unitPrice(3.81, parseSize("380 г")), "10.03/kg");
   assert.equal(unitPrice(1.89, parseSize("0.33 л")), "5.73/l");
   assert.equal(unitPrice(3, undefined), undefined);
+});
+
+test("a range has no size, whatever the unit, the dash and the spaces", () => {
+  for (const name of ["Форель филе 300-400 г", "Сок 1-1,5 л", "Сок 1 – 1,5 л", "Икра 90—100гр", "Вода 250\u00a0-\u00a0330\u00a0мл", "Сыр 0,2‑0,3 кг", "Чай 2025 - 0,5 кг, 300-400 г", "Набор 2х100-150 г"]) assert.equal(parseSize(name), undefined, name);
+  for (const name of ["Сметана 10-20% 400 г", "Сыр №5 – 400 г", "Кофе 3 в 1 - 400 г", "Coca-Cola 400 г"]) assert.deepEqual(parseSize(name), g(400), name);
+  // Packs are in kilograms.
+  assert.equal(parseRange("300-400 г"), undefined);
+  assert.deepEqual(parseRange("0,8\u00a0—\u00a01,5\u00a0кг"), { min: 0.8, max: 1.5 });
+});
+
+test("a number that may be thousands has no size, and no size is zero", () => {
+  for (const name of ["Сахар 1 000 г", "Сахар 1\u00a0000 г", "Сахар 1\u202f000\u00a0г", "Мука 1 500 г", "Вода 1 250 мл", "Мука №1 1 000 г", "Вода 6х1 500 мл", "Сахар 1.000 г", "Мука 1,500 г", "Сахар1 000 г", "Сахар №1 000 г", "Сахар 0 г"]) assert.equal(parseSize(name), undefined, name);
+  for (const name of ["Молоко 2,5% 900 г", "Молоко 2,5 900 г", "Кофе 2в1 900 г", "Мёд 2025 900 г", "Мука №15 900 г", "Мука 0.900 кг"]) assert.deepEqual(parseSize(name), g(900), name);
 });
