@@ -1,6 +1,6 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, orNothing, round2, together } from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, Delivery, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
@@ -159,7 +159,7 @@ function activeAddress(user: RawUser, saved: RawAddress[]): RawAddress | undefin
   return saved.find((a) => a.id === id) ?? { ...user.deliveryAddress, id };
 }
 
-interface Context { user?: RawUser | undefined; storeId: number }
+interface Context { user?: RawUser; storeId: number }
 
 const NO_ADDRESS = "No delivery address is chosen in the Green account. Ask the user to choose one on green-dostavka.by; get_delivery_address lists the saved ones.";
 const noteFor = ({ user }: Context) =>
@@ -309,8 +309,8 @@ export class Green implements AddressStore {
     const goodsTotal = totalOf(items);
     return {
       items,
-      unavailable: unavailable.length ? unavailable : undefined,
-      bags: bags.length ? bags : undefined,
+      unavailable: orNothing(unavailable),
+      bags: orNothing(bags),
       goodsTotal,
       delivery: termsOf(ctx.user),
       // The site has no cart page: the cart opens from the header of any page.

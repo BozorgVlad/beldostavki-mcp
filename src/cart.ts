@@ -17,25 +17,26 @@ const BAGS = "The store counts the bags itself.";
 
 /** The final amount in pieces or packs; 0 removes the product. */
 export interface Change { id: string; quantity: number }
-export interface Done { id: string; name?: string | undefined; quantity: number; sum?: number | undefined; approx?: boolean | undefined; amount?: string | undefined }
-export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string | undefined; requested: number; quantity?: number | undefined }
+export interface Done { id: string; name?: string; quantity: number; sum?: number; approx?: boolean; amount?: string }
+export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string; requested: number; quantity?: number }
 interface Options {
   lock?: typeof withLock;
   writeMs?: number;
   lookupMs?: number;
   /** Everything that is not in the changes goes. */
-  replace?: boolean | undefined;
+  replace?: boolean;
   /** Where the cart is kept before and after a change. */
   snapshots?: Snapshots;
   /** The id of an earlier cart, instead of changes. */
-  restore?: string | undefined;
+  restore?: string;
 }
 
 const lineOf = (cart: Cart, id: string) => cart.items.find((i) => i.id === id);
 const asideOf = (cart: Cart, id: string) => cart.unavailable?.find((i) => i.id === id);
+const anyLineOf = (cart: Cart, id: string) => lineOf(cart, id) ?? asideOf(cart, id);
 /** Undefined when the store does not say how much, which is not the same as nothing. */
 const quantityOf = (cart: Cart, id: string) => {
-  const line = lineOf(cart, id) ?? asideOf(cart, id);
+  const line = anyLineOf(cart, id);
   return line ? line.quantity : 0;
 };
 const isOutOfStock = (cart: Cart, id: string) => Boolean(asideOf(cart, id)) || lineOf(cart, id)?.available === false;
@@ -47,7 +48,7 @@ function changedLines(before: Cart, after: Cart, asked: string[] = []) {
     const [was, now] = [quantityOf(before, id), quantityOf(after, id)];
     const ranOut = isOutOfStock(after, id) && !isOutOfStock(before, id);
     if (asked.includes(id) || (was === now && !ranOut)) return [];
-    const { name } = [after, before].map((c) => lineOf(c, id) ?? asideOf(c, id)).find(Boolean)!;
+    const { name } = [after, before].map((c) => anyLineOf(c, id)).find(Boolean)!;
     return [{ id, name, was, quantity: now, outOfStock: ranOut || undefined }];
   });
 }
@@ -131,7 +132,7 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
         throw new Unconfirmed("get_cart", e);
       }
     };
-    const toRemove = changes.filter((c) => !c.quantity && (lineOf(before, c.id) || asideOf(before, c.id))).map((c) => c.id);
+    const toRemove = changes.filter((c) => !c.quantity && anyLineOf(before, c.id)).map((c) => c.id);
     if (amounts.length) await write(amounts.map((a) => a.id), !toRemove.length, () => shop.put(amounts, before, writing));
     if (toRemove.length) {
       // A failed swap must not lose the old product. An amount that the store has cut is good enough.
@@ -139,7 +140,7 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
         isThere(after, { id: c.id, quantity: limits.get(c.id) ?? c.quantity }) ||
         (!reasons.has(c.id) && !isOutOfStock(after, c.id) && lineOf(after, c.id) && quantityOf(after, c.id) !== quantityOf(before, c.id)) ||
         // An earlier cart comes back as far as it can: goods that ran out are not lost, they stay in the cart.
-        (old && isOutOfStock(after, c.id) && (lineOf(before, c.id) || asideOf(before, c.id)));
+        (old && isOutOfStock(after, c.id) && anyLineOf(before, c.id));
       if (wanted.every(isIn)) await write(toRemove, true, () => shop.remove(toRemove, after, writing));
       else for (const id of toRemove) reasons.set(id, { status: "not_attempted", reason: "Kept, because something else could not be added. Repeat the removal alone if it is still wanted." });
     }
@@ -154,7 +155,7 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       const line = lineOf(after, id);
       const [had, now] = [before, after].map((cart) => bag?.quantity ?? quantityOf(cart, id));
       // The kept name first: the store may no longer know the product, and then Green says only that.
-      const title = old?.items.find((i) => i.id === id)?.name ?? (line ?? asideOf(after, id) ?? lineOf(before, id) ?? asideOf(before, id) ?? bag)?.name ?? names.get(id);
+      const title = old?.items.find((i) => i.id === id)?.name ?? (line ?? asideOf(after, id) ?? anyLineOf(before, id) ?? bag)?.name ?? names.get(id);
       // A line whose quantity the store does not say is still a line.
       if (quantity ? isThere(after, { id, quantity }) : !line && !asideOf(after, id) && !bag) {
         done.push({ id, name: title, quantity, sum: line?.sum, approx: line?.approx, amount: line?.amount });
@@ -183,7 +184,7 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       done,
       problems: orNothing(problems),
       otherChanges: orNothing(changedLines(before, after, ids)),
-      notRestored: orNothing((old?.aside ?? []).filter((s) => !lineOf(after, s.id) && !asideOf(after, s.id)).map((s) => s.name)),
+      notRestored: orNothing((old?.aside ?? []).filter((s) => !anyLineOf(after, s.id)).map((s) => s.name)),
       otherItems: after.items.filter((i) => !ids.includes(i.id)).length || undefined,
       unavailable: orNothing([...after.items, ...(after.unavailable ?? [])].filter((i) => !ids.includes(i.id) && isOutOfStock(after, i.id)).map((i) => i.name)),
       goodsTotal: after.goodsTotal,

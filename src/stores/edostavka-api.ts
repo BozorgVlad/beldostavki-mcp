@@ -9,8 +9,7 @@ export const EDOSTAVKA_SITE = "https://edostavka.by";
 const CACHE_MS = 5 * 60_000;
 /**
  * How long the home page's check cookie is kept before a request asks for it again. The site sets it
- * for 120 seconds; a little sooner, so a request in flight does not meet it half expired. A request
- * that meets it expired anyway is answered with the check page, which is passed once and repeated.
+ * for 120 seconds; a little sooner, so a request in flight does not meet it half expired.
  */
 const CHECK_MS = 100_000;
 /** The check cookie, while it is good. Shared by all Apis: the login window makes a new one for every question. */
@@ -23,7 +22,7 @@ interface CallOptions {
   /** Repeats of the same request within a few minutes get the same answer. A function says whether an answer is worth keeping. */
   cache?: boolean | ((data: any) => boolean);
   /** Stops before the next request; a request already sent is never cut off. */
-  signal?: AbortSignal | undefined;
+  signal?: AbortSignal;
 }
 interface ApiOptions {
   pause?: { read: () => number; save: (until: number) => void };
@@ -119,7 +118,6 @@ export class EdostavkaApi {
   }
 
   async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
-    // `#ask` passes the check page once and repeats the request. A check that stays is a block, unless it may be about this session alone.
     const request = (token: string, mayBeExpired = false) => this.#ask(token, method, path, body, signal, mayBeExpired);
 
     // An old session, own or guest, may be refused with an HTML page too, so its refusal does not prove a block.
@@ -157,7 +155,6 @@ export class EdostavkaApi {
    * One request to the API. The check page is a way in, not a refusal: it is passed once and the request
    * repeated with its cookie. A check still standing after that is the site not letting programs in, and
    * it is a block. Only for a session that may be expired it is an answer: the caller tries another session.
-   * Both the searches and the sign-in go through here, so both pass the check the same way.
    */
   async #ask(token: string, method: string, path: string, body: unknown, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
     const once = () => {
@@ -204,7 +201,6 @@ export class EdostavkaApi {
    * Sends the check cookie back to the home page, which gives it in its body, and returns the session
    * from the answer's cookies, if there is a new one. The site does not show the check everywhere at the
    * same time: when the home page opens without it, the value `given` by the API's own check page is used.
-   * Without any value the site is not letting programs in and it is a block.
    */
   async #passCheck(home: Response, signal: AbortSignal | undefined, given?: string): Promise<string | undefined> {
     let text = "";
@@ -259,7 +255,7 @@ export class EdostavkaApi {
     if (signal?.aborted) throw new NotAttempted();
   }
 
-  /** One request to the API. Its body is read; a redirect would carry the login elsewhere, so it is refused. */
+  /** One request to the API, with its body read. */
   async #fetch(url: string, init: RequestInit, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
     await this.#pace(signal);
     let answer: Answer;

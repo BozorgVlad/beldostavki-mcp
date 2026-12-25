@@ -9,7 +9,7 @@ export interface Snapshot {
   id: string;
   /** Minsk time. */
   time: string;
-  goodsTotal?: number | undefined;
+  goodsTotal?: number;
   items: { id: string; name: string; quantity: number }[];
   /** Goods that cannot be put back, because they were out of stock or without a known quantity. */
   aside: { id: string; name: string }[];

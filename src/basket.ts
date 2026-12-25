@@ -13,7 +13,7 @@ export interface Item {
   name: string;
   picks: StorePick[];
   /** True keeps the substitutes picked here for the next time, false forgets them. */
-  approved?: boolean | undefined;
+  approved?: boolean;
 }
 
 /** The most search results looked through for the same product. */
@@ -26,12 +26,12 @@ export const PRICING_MS = 30_000;
 interface Side {
   store: StoreName;
   shop: Store;
-  note?: string | undefined;
+  note?: string;
   delivery: Delivery | null;
   /** The store blocked us or went silent: it gets no more requests in this call. */
-  stopped?: Unreachable | undefined;
+  stopped?: Unreachable;
   lines: Choice[];
-  unavailable: { item: string; id: string; name?: string; source?: Source | undefined; reason: string }[];
+  unavailable: { item: string; id: string; name?: string; source?: Source; reason: string }[];
   failed: object[];
   notPicked: NotPicked[];
 }
@@ -120,7 +120,7 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
     });
 
   /** The found product takes over what the agent said about the picked one. */
-  const accept = (found: { want: Wanted; reference: Reference; times?: number | undefined }[], outcomes: Outcome<Product | undefined>[], source: Source) => {
+  const accept = (found: { want: Wanted; reference: Reference; times?: number }[], outcomes: Outcome<Product | undefined>[], source: Source) => {
     const done = new Set<Wanted>();
     found.forEach(({ want, reference, times }, i) => {
       const { match, product: picked } = reference;

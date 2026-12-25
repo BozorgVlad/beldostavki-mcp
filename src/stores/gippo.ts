@@ -1,6 +1,6 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, NO_SAVED_ADDRESS, number, realBarcodes, orNothing, round2, round3, siteAmount, wholePacks } from "./shared.js";
 import { createShortIds, type Ids } from "./short-ids.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, DeliveryAddress, Order, Product, SearchOptions, SearchResult } from "./types.js";
@@ -142,7 +142,7 @@ const addressView = (a: RawAddress) => ({
 
 interface Basket { data: RawBasket; current_free_delivery_min_total?: number; regular_delivery_cost?: number }
 /** `basket` is missing without a login. */
-interface Context { basket?: Basket | undefined; market: RawMarket; chosen: boolean }
+interface Context { basket?: Basket; market: RawMarket; chosen: boolean }
 
 const NO_ADDRESS =
   "No delivery address is chosen in the Gippo account. Ask the user to choose one on gippo-market.by; get_delivery_address lists the saved ones.";
@@ -272,8 +272,8 @@ export class Gippo implements AddressStore {
     const freeFrom = price !== 0 && level && goodsTotal !== undefined && goodsTotal >= level ? undefined : level;
     return {
       items: products.filter((p) => !p.is_package).map(line),
-      unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
-      bags: bags.length ? bags : undefined,
+      unavailable: orNothing((data.unavailable_products ?? []).map((p) => ({ ...line(p), available: false as const }))),
+      bags: orNothing(bags),
       goodsTotal,
       siteTotal: data.total,
       delivery: data.address ? { price, freeFrom } : null,

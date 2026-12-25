@@ -52,7 +52,7 @@ export interface CartLine {
   /** In pieces or packs. Unknown when the pack size or, for goods set aside, the quantity is not given. */
   quantity?: number;
   /** What all packs of weighed goods weigh together, for example "3-3.6 kg". */
-  amount?: string | undefined;
+  amount?: string;
   sum?: number;
   /** The store weighs the goods, so the sum may change. */
   approx?: true;
@@ -62,18 +62,18 @@ export interface CartLine {
 }
 /** What the store charges for bringing an order. What it did not say is missing. */
 export interface Delivery {
-  price?: number | undefined;
-  freeFrom?: number | undefined;
+  price?: number;
+  freeFrom?: number;
   /** The minimums of the time slots, the lowest first. Never empty. */
-  minOrder?: number[] | undefined;
+  minOrder?: number[];
   /** A faster delivery with terms of its own. */
-  express?: { price?: number | undefined; minOrder?: number[] | undefined } | undefined;
+  express?: { price?: number; minOrder?: number[] };
 }
 export interface Cart {
   items: CartLine[];
   /** Goods the store ran out of. They are not in the total. */
   unavailable?: CartLine[];
-  bags?: { id: string; name: string; quantity: number; sum?: number | undefined }[];
+  bags?: { id: string; name: string; quantity: number; sum?: number }[];
   /** Without bags and delivery. */
   goodsTotal?: number;
   /** What the site itself shows, when it shows one. */
@@ -86,16 +86,16 @@ export interface Cart {
   note?: string;
 }
 /** The final amount of one product in the cart, above zero, in pieces or packs. */
-export interface Amount { id: string; quantity: number; packKg?: number | undefined }
-export interface Address { id: string | undefined; address?: string | undefined }
-export interface DeliveryAddress { type: string; active: Address | null; saved: Address[]; branch?: string | undefined; note?: string | undefined }
+export interface Amount { id: string; quantity: number; packKg?: number }
+export interface Address { id: string | undefined; address?: string }
+export interface DeliveryAddress { type: string; active: Address | null; saved: Address[]; branch?: string; note?: string }
 export interface Order {
   date?: string;
   kind?: string;
   /** A cancelled order is not a purchase. */
   status?: string;
   goodsTotal?: number;
-  products?: { id: string; name: string; quantity?: number | undefined }[];
+  products?: { id: string; name: string; quantity?: number }[];
   /** Why this order has no products here. */
   error?: string;
 }
@@ -119,9 +119,9 @@ export interface Store {
   signedIn(signal?: AbortSignal): Promise<boolean>;
   search(queries: string[], options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
   /** `details` holds what only the product card has: ingredients, nutrition, reviews. */
-  product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string | undefined }>;
+  product(id: string, signal?: AbortSignal): Promise<{ product: Product; details: object; note?: string }>;
   /** Prices and stock of many products, one outcome for each id. */
-  products(ids: string[], signal?: AbortSignal): Promise<{ products: Outcome<Product>[]; note?: string | undefined }>;
+  products(ids: string[], signal?: AbortSignal): Promise<{ products: Outcome<Product>[]; note?: string }>;
   /** Codes of products whose list answers lack them. Only Green needs it. */
   barcodes?(ids: string[], signal?: AbortSignal): Promise<Outcome<string[]>[]>;
   /** For each list of codes, the product that has one of them, if the store sells it. Edostavka knows no codes. */

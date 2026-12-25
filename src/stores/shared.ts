@@ -104,7 +104,7 @@ export const errorsOf = (outcomes: Outcome<unknown>[]) => outcomes.flatMap((o) =
 /** The same for searches, where nothing but failures is an error of the store. */
 export async function eachQuery(
   queries: string[],
-  one: (query: string) => Promise<{ total?: number | undefined; correctedTo?: string | undefined; products: Product[] }>,
+  one: (query: string) => Promise<{ total?: number; correctedTo?: string; products: Product[] }>,
   atOnce = 1,
 ): Promise<QueryResult[]> {
   const outcomes = await each(queries, one, atOnce);

@@ -46,12 +46,12 @@ export function asText(answer: object): string {
 }
 
 /** What a change of a cart did. Things that need only an id or share one reason are told in one line. */
-export function updateText({ done, problems = [], ...rest }: { done: Done[]; problems?: Problem[] | undefined }): string {
+export function updateText({ done, problems = [], ...rest }: { done: Done[]; problems?: Problem[] }): string {
   const waiting = problems.filter((p) => p.status === "not_attempted");
   const reasons = [...new Set(waiting.map((p) => p.reason))];
   const { store, ...totals } = rest as Fields;
   /** The agent may have never seen what was removed because it was not in the list. */
-  const named = ({ id, name }: { id: string; name?: string | undefined }) => [id, name].filter(Boolean).join(" ");
+  const named = ({ id, name }: { id: string; name?: string }) => [id, name].filter(Boolean).join(" ");
   return asText({
     store,
     done: orNothing(done.filter((d) => d.quantity)),
@@ -62,7 +62,7 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
   });
 }
 
-interface Basket { stores: Record<string, object>; compared?: object[]; split?: object; notSaved?: string | undefined }
+interface Basket { stores: Record<string, object>; compared?: object[]; split?: object; notSaved?: string }
 /** A comparison. The items that were looked for and not found share one line. */
 export function basketText({ stores, ...all }: Basket): string {
   const nothing = (n: NotPicked) => n.candidates?.length === 0;

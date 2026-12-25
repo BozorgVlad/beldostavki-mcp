@@ -15,7 +15,7 @@ export interface Choice {
   /** Found by the server, not picked by the agent. */
   source?: Source;
   /** The user agrees to the substitutes of this item in this call. */
-  approved?: boolean | undefined;
+  approved?: boolean;
 }
 export type Source = "remembered" | "barcode" | "approved";
 /** What each store that answered can sell. */
@@ -69,7 +69,7 @@ function differences(c: Choice, wanted: Much) {
     percent !== undefined && wantedPercent !== undefined && percent !== wantedPercent && `${percent}%, wanted ${wantedPercent}%`,
     c.match !== "exact" && isOtherBrand(was, is) && `brand ${is.brand}, wanted ${was.brand}`,
   ].filter(Boolean);
-  return { differs: found.length ? found.join("; ") : undefined, sumSameAmount: otherAmount ? round2(exactCost(c) * times) : undefined };
+  return { differs: orNothing(found)?.join("; "), sumSameAmount: otherAmount ? round2(exactCost(c) * times) : undefined };
 }
 
 const withCard = (c: Choice) => (c.product.priceWithCard ? cost(c, c.product.priceWithCard) : undefined);
@@ -154,7 +154,7 @@ export function compared(items: string[], choices: Choices, wanted: Map<string, 
         if (!alike) unknown.push(found[0]!.item);
         return found.map((c, i) => exactCost(c) * (alike ? times[i]! : 1));
       });
-      return { stores: stores.join(", "), goods, items: list.length, ...Object.fromEntries(stores.map((store, i) => [store, sum(sums.map((one) => one[i]!))])), amountsUnknown: unknown.length ? unknown.join("; ") : undefined };
+      return { stores: stores.join(", "), goods, items: list.length, ...Object.fromEntries(stores.map((store, i) => [store, sum(sums.map((one) => one[i]!))])), amountsUnknown: orNothing(unknown)?.join("; ") };
     };
     const same = shared.filter((found) => found.every((c) => c.match === "exact"));
     return [...(same.length ? [row("same", same)] : []), ...(shared.length > same.length ? [row("with substitutes", shared)] : [])];

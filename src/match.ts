@@ -22,7 +22,7 @@ export const sizeOf = (p: Product): Size | undefined => parseSize(p.size) ?? par
 /** False only when a known size or percentage differs. Packs of weighed goods have no size to compare. */
 export function mayBeSame(a: Product, b: Product): boolean {
   const [sizeA, sizeB] = a.byWeight || b.byWeight ? [] : [sizeOf(a), sizeOf(b)];
-  const [percentA, percentB] = [ parsePercent(a.name), parsePercent(b.name)];
+  const [percentA, percentB] = [parsePercent(a.name), parsePercent(b.name)];
   return (!sizeA || !sizeB || sameSize(sizeA, sizeB)) && (percentA === undefined || percentB === undefined || percentA === percentB);
 }
 

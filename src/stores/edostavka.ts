@@ -1,7 +1,7 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
-import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, number, orNothing, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
 import type { Amount, Cart, Delivery, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -208,7 +208,7 @@ export class Edostavka implements Store {
     return { products, note: guest ? GUEST : await this.#note(signal) };
   }
 
-  async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review?: RawReviews | undefined }> {
+  async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review?: RawReviews }> {
     const { product, review } = await found("edostavka", this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, cache, signal }));
     if (!product) throw new SiteChanged("edostavka", "no product");
     return { product, review };
@@ -242,7 +242,7 @@ export class Edostavka implements Store {
     }
     return {
       items: available.map((p) => line(p, number("edostavka", p.quantityInfo?.quantityInBasket, "quantityInBasket"))),
-      unavailable: unavailable.length ? unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false })) : undefined,
+      unavailable: orNothing(unavailable.map((p) => ({ ...line(p, p.quantityInfo?.quantityInBasket), available: false as const }))),
       goodsTotal: known(b.basketPrice?.paymentAmount),
       delivery,
       cartUrl: `${EDOSTAVKA_SITE}/cart`,
@@ -282,7 +282,7 @@ export class Edostavka implements Store {
     }
     return {
       price: standard.length ? price : undefined,
-      minOrder: standard.length ? standard : undefined,
+      minOrder: orNothing(standard),
       express: express.length ? { price: known(expressPrice), minOrder: express } : undefined,
     };
   }

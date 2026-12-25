@@ -38,7 +38,7 @@ export interface CallOptions {
   /** Public data: sent without the login, so a stale one cannot break it. */
   guest?: boolean;
   /** Stops before the next request; a request already sent is never cut off. */
-  signal?: AbortSignal | undefined;
+  signal?: AbortSignal;
 }
 
 /** HTTP access to Gippo, Green and Infoprice: login, errors. Knows nothing about products. */
