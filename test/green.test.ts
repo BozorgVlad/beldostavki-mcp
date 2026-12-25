@@ -301,3 +301,16 @@ test("the next page starts after the products of this one", async () => {
   await shop.search(["а"], { ...options, page: 3 });
   assert.equal(seen.find((s) => s.path === "SEARCH")!.query.get("offset"), "10");
 });
+
+test("the delivery terms come from the profile, in roubles", async () => {
+  const terms = (deliveryType: object, user = {}) => fakeSite({ user: { deliveryType, ...user } }).shop.delivery();
+  const live = { deliveryCost: 499, reducedCost: 0, reducedCostLevel: 5500, freeDeliveryLevel: 0 };
+  assert.deepEqual(await terms(live), { price: 4.99, freeFrom: 55 });
+  assert.deepEqual((await fakeSite({ user: { deliveryType: live } }).shop.cart()).delivery, { price: 4.99, freeFrom: 55 });
+  assert.deepEqual(await terms({ ...live, freeDeliveryLevel: 4000 }), { price: 4.99, freeFrom: 40 });
+  assert.deepEqual(await terms({ ...live, reducedCostLevel: 0 }), { price: 4.99, freeFrom: undefined });
+  // A reduced price is not a free delivery, and one price would be wrong.
+  assert.equal(await terms({ ...live, reducedCost: 199 }), null);
+  assert.equal(await terms(live, { deliveryTypeId: "take_away", pickUpStoreId: 2 }), null);
+  assert.equal(await terms(live, { deliveryAddress: null }), null);
+});

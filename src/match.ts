@@ -19,14 +19,18 @@ const sameSize = (a: Size, b: Size) => a.unit === b.unit && Math.abs(a.amount - 
 /** Net size of one piece. */
 export const sizeOf = (p: Product): Size | undefined => parseSize(p.size) ?? parseSize(p.name);
 
-/** False only when a known size or percentage differs. */
+/** False only when a known size or percentage differs. Packs of weighed goods have no size to compare. */
 export function mayBeSame(a: Product, b: Product): boolean {
-  const [sizeA, sizeB, percentA, percentB] = [sizeOf(a), sizeOf(b), parsePercent(a.name), parsePercent(b.name)];
+  const [sizeA, sizeB] = a.byWeight || b.byWeight ? [] : [sizeOf(a), sizeOf(b)];
+  const [percentA, percentB] = [ parsePercent(a.name), parsePercent(b.name)];
   return (!sizeA || !sizeB || sameSize(sizeA, sizeB)) && (percentA === undefined || percentB === undefined || percentA === percentB);
 }
 
 /** Some stores have the brand only in the name, or file the goods under the factory. */
 const inName = (brand: string, p: Product) => plain(brand).length > 3 && plain(p.name).includes(plain(brand));
+
+/** True only when both brands are known and neither product names the other's. */
+export const isOtherBrand = (a: Product, b: Product): boolean => Boolean(a.brand && b.brand) && !sameBrand(a.brand!, b.brand!) && !inName(a.brand!, b) && !inName(b.brand!, a);
 
 const stems = (p: Product) => new Set(`${p.brand ?? ""} ${p.name}`.split(/[^\p{L}]+/u).filter((w) => w.length > 3).map((w) => plain(w).slice(0, 5)));
 function sharedWords(a: Product, b: Product): number {
@@ -36,7 +40,10 @@ function sharedWords(a: Product, b: Product): number {
 
 /** Good enough to show to the agent, not to decide: another flavour of the same brand passes too. */
 export function isCandidate(wanted: Product, p: Product): boolean {
-  if (!p.available || p.byWeight || !mayBeSame(wanted, p)) return false;
+  if (!p.available || !mayBeSame(wanted, p)) return false;
+  // Weighed goods seldom have a brand, and another store may sell them in bags. "Лук" and "Лук репчатый" share the main word.
+  if (wanted.byWeight) return p.name.split(/[^\p{L}]+/u).some((word) => plain(word) !== "" && plain(word).startsWith(plain(wordsOf(wanted)[0]!).slice(0, 5)));
+  if (p.byWeight) return false;
   // Goods without a brand have only their words, some just one: "Сметана", or a short one: "Чай".
   if (!wanted.brand) return stems(wanted).size ? sharedWords(wanted, p) >= Math.min(2, stems(wanted).size) : plain(p.name).includes(plain(queryFor(wanted)));
   return (p.brand !== undefined && sameBrand(wanted.brand, p.brand)) || inName(wanted.brand, p);
@@ -45,12 +52,21 @@ export function isCandidate(wanted: Product, p: Product): boolean {
 /** The candidates that share the most words come first: the search of a store does not know what was picked elsewhere. */
 export const closest = (wanted: Product, candidates: Product[]): Product[] => candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a));
 
+const GENERIC = /^(продукт|прод|изделие|изд|п\/ф|полуфабрикат)\.?$/i;
+/** The words of a name without sizes, so not the "1 л" of "Молоко, 1 л". */
+function wordsOf(p: Product): [string, string] {
+  // A comma inside "2,5%" does not end a word.
+  const all = p.name.split(/(?:\s|,(?!\d)|(?<!\d),)+/).filter(Boolean);
+  // "Продукт из мяса птицы Рулет ароматный" is a "Рулет": the name itself starts with the next capital letter.
+  const start = GENERIC.test(all[0] ?? "") ? all.findIndex((word, i) => i > 0 && /^["«]?\p{Lu}\p{Ll}/u.test(word)) : 0;
+  const words = all.slice(Math.max(0, start));
+  const [first = words[0] ?? "", second = ""] = words.filter((word) => word.includes("%") || !/^(\d.*|к?г|гр|м?л|шт)\.?$/i.test(word));
+  return [first, second];
+}
+
 /** What to type into the search of another store: the first word, the brand and the percentage, or the first two words. */
 export function queryFor(p: Product): string {
-  // A comma inside "2,5%" does not end a word.
-  const words = p.name.split(/(?:\s|,(?!\d)|(?<!\d),)+/).filter(Boolean);
-  // Not the size: "Молоко, 1 л".
-  const [first = words[0] ?? "", second = ""] = words.filter((word) => word.includes("%") || !/^(\d.*|к?г|гр|м?л|шт)\.?$/i.test(word));
+  const [first, second] = wordsOf(p);
   if (!p.brand) return `${first} ${second}`.trim();
   const percent = parsePercent(p.name);
   return [plain(p.brand.split(" ")[0]!) === plain(first) ? "" : first, p.brand, percent === undefined ? "" : `${percent}%`].filter(Boolean).join(" ").slice(0, 100);

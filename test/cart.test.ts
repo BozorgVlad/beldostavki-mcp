@@ -397,3 +397,34 @@ test("every call ends within a minute", () => {
   assert.ok(PRICING_MS < READ_MS && READ_MS + REQUEST_MS < 60_000);
   assert.ok(SIGNED_IN_MS + 30_000 < 60_000);
 });
+
+const memorySnapshots = () => {
+  const saved: Cart[] = [];
+  return { saved, snapshots: { read: () => [], save: (_: unknown, cart: Cart) => `id${saved.push(cart)}`, clear: () => {} } };
+};
+
+test("the cart is kept before a change, and only a real change offers undo", async () => {
+  const { saved, snapshots } = memorySnapshots();
+  const fake = fakeStore({ cart: { bread: 1 } });
+  assert.equal((await update(fake, { milk: 3 }, { snapshots })).undo, "id1");
+  assert.deepEqual(saved[0]!.items.map((i) => [i.id, i.quantity]), [["bread", 1]]);
+  assert.equal((await update(fake, { milk: 3 }, { snapshots })).undo, undefined);
+  assert.equal((await update(fake, { gone: 1 }, { snapshots })).undo, undefined);
+  assert.equal(saved.length, 1);
+  const refusing = fakeStore({ onPut: () => true });
+  assert.equal((await update(refusing, { milk: 1 }, { snapshots })).undo, undefined);
+});
+
+test("replace removes everything else, but not before the new goods are in", async () => {
+  const fake = fakeStore({ cart: { bread: 1, eggs: 2 }, aside: ["gone"], bags: { bag: 1 } });
+  const r = await update(fake, { milk: 1 }, { replace: { keep: [] } });
+  assert.deepEqual([[...fake.cart], fake.aside, fake.writes()], [[["milk", 1]], [], ["put milk 1", "remove bread,eggs,gone"]]);
+  assert.deepEqual([r.done.map((d: any) => d.id), r.problems, r.otherItems], [["milk", "bread", "eggs", "gone"], undefined, undefined]);
+  const failed = fakeStore({ cart: { bread: 1 } });
+  assert.deepEqual(statuses(await update(failed, { gone: 1 }, { replace: { keep: [] } })), [["gone", "failed", 0], ["bread", "not_attempted", 1]]);
+  assert.deepEqual([...failed.cart], [["bread", 1]]);
+  const kept = fakeStore({ cart: { bread: 1 }, aside: ["gone"] });
+  await update(kept, {}, { replace: { keep: ["gone"] } });
+  assert.deepEqual([[...kept.cart], kept.aside], [[], ["gone"]]);
+  assert.deepEqual((await update(fakeStore({ cart: {} }), {}, { replace: { keep: [] } })).done, []);
+});

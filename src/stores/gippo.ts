@@ -141,7 +141,7 @@ const addressView = (a: RawAddress) => ({
   address: clean([a.formatted || [a.locality, a.street, a.house].filter(Boolean).join(", "), a.flat && `кв. ${a.flat}`].filter(Boolean).join(", "), 300),
 });
 
-interface Basket { data: RawBasket; current_free_delivery_min_total?: number }
+interface Basket { data: RawBasket; current_free_delivery_min_total?: number; regular_delivery_cost?: number }
 /** `basket` is missing without a login. */
 interface Context { basket?: Basket | undefined; market: RawMarket; chosen: boolean }
 
@@ -299,9 +299,10 @@ export class Gippo implements AddressStore {
   }
 
   async delivery(signal?: AbortSignal) {
-    const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
-    // The cost is for the current cart. Zero may only mean that this cart is large enough.
-    const price = data.delivery_cost || undefined;
+    const { data, current_free_delivery_min_total: freeFrom, regular_delivery_cost } = await this.#basket(signal);
+    // `delivery_cost` is for the current cart. Zero may only mean that this cart is large enough.
+    // ponytail: orders above 20 kg cost more, but weights are not known for every product.
+    const price = regular_delivery_cost ?? (data.delivery_cost || undefined);
     return data.address && (price || freeFrom) ? { price, freeFrom } : null;
   }
 
@@ -333,7 +334,7 @@ export class Gippo implements AddressStore {
   }
 
   async #basket(signal?: AbortSignal): Promise<Basket> {
-    const r = await this.api.call<{ data?: RawBasket; current_free_delivery_min_total?: number }>("GET", "shop/basket", { signal });
+    const r = await this.api.call<Partial<Basket>>("GET", "shop/basket", { signal });
     if (!r?.data) throw new SiteChanged("gippo", "no data");
     list("gippo", r.data.products, "data.products");
     return { ...r, data: r.data };

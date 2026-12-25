@@ -2,6 +2,7 @@ import { problem } from "./compare.js";
 import { AddressRequired, type Failure, failure, isUncertain, ShopError, type Status, Unconfirmed } from "./errors.js";
 import { withLock } from "./lock.js";
 import { NO_SAVED_ADDRESS } from "./stores/shared.js";
+import type { Snapshots } from "./snapshots.js";
 import { type AddressStore, type Amount, type Cart, LABEL, type Product, type Store, type StoreName } from "./stores/types.js";
 import { within } from "./time.js";
 
@@ -18,7 +19,15 @@ const BAGS = "The store counts the bags itself.";
 export interface Change { id: string; quantity: number }
 export interface Done { id: string; name?: string | undefined; quantity: number; sum?: number | undefined; approx?: boolean | undefined }
 export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string | undefined; requested: number; quantity?: number | undefined }
-interface Options { lock?: typeof withLock; writeMs?: number; lookupMs?: number }
+interface Options {
+  lock?: typeof withLock;
+  writeMs?: number;
+  lookupMs?: number;
+  /** Everything that is not in the changes goes, except the ids in `keep`. */
+  replace?: { keep: string[] } | undefined;
+  /** Where the cart is kept before it is changed. */
+  snapshots?: Snapshots;
+}
 
 const lineOf = (cart: Cart, id: string) => cart.items.find((i) => i.id === id);
 const asideOf = (cart: Cart, id: string) => cart.unavailable?.find((i) => i.id === id);
@@ -52,10 +61,9 @@ function limitOf({ maxQuantity: max, step = 1 }: Product, wanted: number) {
  * Sets the amounts and reports what the cart really holds afterwards: stores answer "OK" to things they did not do.
  * Repeating the same call is safe, because it only writes what still differs.
  */
-export async function updateCart(name: StoreName, shop: Store, changes: Change[], signal: AbortSignal, { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS }: Options = {}) {
-  for (const { id } of changes) if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
-  const ids = changes.map((c) => c.id);
-  if (new Set(ids).size < ids.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
+export async function updateCart(name: StoreName, shop: Store, asked: Change[], signal: AbortSignal, { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots }: Options = {}) {
+  for (const { id } of asked) if (!shop.isId(id)) throw new ShopError(`"${id}" is not an id of ${name}. Take the id from search_products of the same store.`);
+  if (new Set(asked.map((c) => c.id)).size < asked.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
   const writing = within(writeMs, signal);
   // Not tied to the call: a cancelled one still has to learn what it has changed.
   const checking = AbortSignal.timeout(CHECK_MS);
@@ -64,6 +72,9 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
     const before = await shop.cart(writing, { delivery: false, beforeChange: true });
     if (before.addressRequired) throw new AddressRequired(before.note ?? `${LABEL[name]} needs a delivery address first.`);
 
+    const others = replace ? [...new Set([...before.items, ...(before.unavailable ?? [])].map((i) => i.id))].filter((id) => !asked.some((c) => c.id === id) && !replace.keep.includes(id)) : [];
+    const changes = [...asked, ...others.map((id) => ({ id, quantity: 0 }))];
+    const ids = changes.map((c) => c.id);
     const reasons = new Map<string, Failure>();
     /** Less than was asked for, because the store does not sell more at once. */
     const limits = new Map<string, number>();
@@ -89,6 +100,7 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
     }
 
     let after = before;
+    let undo: string | undefined;
     const write = async (sent: string[], last: boolean, request: () => ReturnType<Store["remove"]>) => {
       try {
         (await request()).forEach((outcome, i) => {
@@ -103,6 +115,7 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
       }
     };
     const toRemove = changes.filter((c) => !c.quantity && (lineOf(before, c.id) || asideOf(before, c.id))).map((c) => c.id);
+    if (amounts.length || toRemove.length) undo = snapshots?.save(name, before);
     if (amounts.length) await write(amounts.map((a) => a.id), !toRemove.length, () => shop.put(amounts, before, writing));
     if (toRemove.length) {
       // A failed swap must not lose the old product. An amount that the store has cut is good enough.
@@ -155,6 +168,7 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
       cartUrl: after.cartUrl,
       note: after.note,
       warning: shop.cartWarning,
+      undo: ids.some((id) => quantityOf(before, id) !== quantityOf(after, id)) ? undo : undefined,
     };
   }, { signal: writing });
 }

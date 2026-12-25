@@ -88,7 +88,7 @@ test("the cart counts packs and shows the delivery terms of the slots", async ()
   // 7.8 / 2.6 is not exact in floating point.
   assert.deepEqual(cart.items.map((i) => [i.id, i.quantity, i.sum, i.approx]), [["1357000", 1, 3.81, undefined], ["2199017", 3, 7.72, true]]);
   assert.equal(cart.goodsTotal, 11.53);
-  assert.deepEqual(cart.delivery, { standard: { minOrder: [79, 89] }, express: { price: 11.99, minOrder: [0] } });
+  assert.deepEqual(JSON.parse(JSON.stringify(cart.delivery)), { minOrder: [79, 89], express: { price: 11.99, minOrder: [0] } });
   assert.doesNotMatch(JSON.stringify(cart), /СЕКРЕТ/);
   assert.ok(seen.every((s) => s.path !== "basket/set-slot"));
 });
@@ -295,8 +295,11 @@ test("prices found as a guest are not passed off as those of the user", async ()
 });
 
 test("delivery terms come without the cart", async () => {
-  const { shop } = shopWith({ basket: { expressDeliveryPrice: 11.99 }, "basket/slots": { standard: [{ minOrderAmount: 79 }], express: [{ minOrderAmount: 0 }] } });
-  assert.deepEqual(await shop.delivery(), { standard: { minOrder: [79] }, express: { price: 11.99, minOrder: [0] } });
+  const { shop } = shopWith({ basket: { expressDeliveryPrice: 11.99 }, "basket/slots": { standard: [{ minOrderAmount: 79 }], express: [{ minOrderAmount: 0 }] }, "user/short-profile": { ...profile, earliestDelivery: { deliveryPrice: 0 } } });
+  assert.deepEqual(await shop.delivery(), { price: 0, minOrder: [79], express: { price: 11.99, minOrder: [0] } });
+  // The price belongs to the slots that are not there.
+  const express = shopWith({ basket: { expressDeliveryPrice: 11.99 }, "basket/slots": { express: [{ minOrderAmount: 0 }] }, "user/short-profile": { ...profile, earliestDelivery: { deliveryPrice: 0 } } });
+  assert.deepEqual(JSON.parse(JSON.stringify(await express.shop.delivery())), { express: { price: 11.99, minOrder: [0] } });
   assert.equal(await shopWith({ basket: {}, "basket/slots": {} }).shop.delivery(), null);
 });
 

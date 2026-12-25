@@ -56,6 +56,15 @@ export interface CartLine {
   unitPrice?: string;
   available?: false;
 }
+/** What the store charges for bringing an order. What it did not say is missing. */
+export interface Delivery {
+  price?: number | undefined;
+  freeFrom?: number | undefined;
+  /** The minimums of the time slots, the lowest first. Never empty. */
+  minOrder?: number[] | undefined;
+  /** A faster delivery with terms of its own. */
+  express?: { price?: number | undefined; minOrder?: number[] | undefined } | undefined;
+}
 export interface Cart {
   items: CartLine[];
   /** Goods the store ran out of. They are not in the total. */
@@ -66,7 +75,7 @@ export interface Cart {
   /** What the site itself shows, when it shows one. */
   siteTotal?: number;
   /** Only what the store supplied; null when it supplied nothing, missing when nobody asked. */
-  delivery?: object | null;
+  delivery?: Delivery | null;
   cartUrl: string;
   /** Nothing can be put into this cart yet. `note` says what to do. */
   addressRequired?: true;
@@ -127,7 +136,7 @@ export interface Store {
   /** What the user must know before opening the site after a change. */
   readonly cartWarning?: string;
   /** Delivery terms that do not depend on what is in the cart now; null when the store reports none. */
-  delivery(signal?: AbortSignal): Promise<object | null>;
+  delivery(signal?: AbortSignal): Promise<Delivery | null>;
   orders(last: number, signal?: AbortSignal): Promise<Order[]>;
 }
 

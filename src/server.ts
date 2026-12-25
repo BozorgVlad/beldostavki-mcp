@@ -5,10 +5,12 @@ import { setAddress, updateCart } from "./cart.js";
 import { MATCHES } from "./compare.js";
 import { type Failure, failure, ShopError } from "./errors.js";
 import type { LoginAttempt } from "./login/attempt.js";
+import { createPreferences, editRules } from "./preferences.js";
+import { createSnapshots, type Snapshot } from "./snapshots.js";
 import type { Edostavka } from "./stores/edostavka.js";
 import { type AddressStore, LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchText } from "./stores/view.js";
-import { basketText, storesText, updateText } from "./text.js";
+import { basketText, cell, storesText, updateText } from "./text.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute: no reading request starts after this, and one request takes at most 10 seconds. */
@@ -21,6 +23,13 @@ const JOINED_LOGIN = "This login had been started before this call. If it is not
 
 const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
 const inTime = (signal: AbortSignal) => within(READ_MS, signal);
+
+/** What the user has asked for before stands where products are chosen. */
+function withRules(text: string): string {
+  const { rules } = createPreferences().read();
+  return rules.length ? `rules of the user: ${rules.map(cell).join("; ")}\n${text}` : text;
+}
+const earlierView = ({ id, time, goodsTotal, items }: Snapshot) => ({ id, time, products: items.length, goodsTotal });
 
 /** A call fails only if no store answered. */
 const noneOk = (stores: Record<string, { status: string }>) => Object.values(stores).every((s) => s.status !== "ok");
@@ -39,12 +48,12 @@ export interface Shops extends Record<StoreName, Store> { edostavka: Edostavka; 
 
 export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>) {
   /** Several stores in parallel. A failed one never hides the others. */
-  async function askAll<T extends object>(names: StoreName[], work: (shop: Store) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
+  async function askAll<T extends object>(names: StoreName[], work: (shop: Store, name: StoreName) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
     const stores = Object.fromEntries(
       await Promise.all(
         names.map(async (name): Promise<[StoreName, (T & { status: string }) | Failure]> => {
           try {
-            return [name, { status: "ok", ...(await work(shops[name])) }];
+            return [name, { status: "ok", ...(await work(shops[name], name)) }];
           } catch (e) {
             return [name, failure(e)];
           }
@@ -104,7 +113,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       _meta: { "anthropic/maxResultSizeChars": 300_000 },
     },
     ({ queries, stores: list, ...options }, ctx) =>
-      askAll<SearchResult>(chosen(list), (shop) => shop.search(queries, options, inTime(ctx.mcpReq.signal)), searchText),
+      askAll<SearchResult>(chosen(list), (shop) => shop.search(queries, options, inTime(ctx.mcpReq.signal)), (found) => withRules(searchText(found))),
   );
 
   server.registerTool(
@@ -132,13 +141,12 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       {
         title: "Compare a shopping list",
         description:
-          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store from get_orders, get_cart or a search there: " +
-          "the server looks for the same goods in the other stores, except for goods sold by weight. " +
-          "source remembered or barcode means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, with amounts that are alike, and call again with find false. " +
+          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store: the server looks for it in the others. " +
+          "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, with amounts that are alike, and call again with find false. " +
           "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
-          "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
-          "For not_attempted repeat the same call, unless the store says stopped. sum may change after weighing when approx. " +
-          "Totals are without bags and delivery.",
+          "compared has sums of stores for the items they share, by equal amounts: tell the user the result for the same goods and with substitutes apart, how each substitute differs, and what its name leaves open, such as raw or roasted. " +
+          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way to buy all with delivery, without substitutes and card prices. " +
+          "For not_attempted repeat the same call, unless the store says stopped. approx sums change after weighing.",
         inputSchema: z.object({
           items: z
             .array(
@@ -148,6 +156,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
                   .array(z.object({ store, id: z.string(), quantity: z.number().int().min(1).max(999).describe("Pieces, or packs of weighed goods"), match: z.enum(MATCHES) }))
                   .min(1)
                   .max(enabled.length),
+                approved: z.boolean().optional().describe("Only when the user decides: true remembers the substitutes picked here, false forgets them"),
               }),
             )
             .min(1)
@@ -163,7 +172,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         askOne(
           () => compareBasket(new Map(chosen(list).map((s) => [s, shops[s]])), items, inTime(ctx.mcpReq.signal), { find }),
           (result) => noneOk(result.stores),
-          basketText,
+          (result) => withRules(basketText(result)),
         ),
     );
   }
@@ -176,10 +185,11 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         "The current cart of each store. quantity counts pieces, or packs for goods sold by weight; approx sums may change after weighing. " +
         "goodsTotal is without bags and delivery. delivery: null means unknown, minOrder lists the minimums of the time slots. " +
         "Tell the user about unavailable goods. The user checks out at cartUrl." + DATA,
-      inputSchema: z.object({ stores }),
+      inputSchema: z.object({ stores, earlier: z.boolean().default(false).describe("Also lists the carts before the last changes") }),
       annotations: read,
     },
-    ({ stores: list }, ctx) => askAll(chosen(list), (shop) => shop.cart(inTime(ctx.mcpReq.signal))),
+    ({ stores: list, earlier }, ctx) =>
+      askAll(chosen(list), async (shop, name) => ({ ...(await shop.cart(inTime(ctx.mcpReq.signal))), ...(earlier ? { earlier: createSnapshots().read(name).toReversed().map(earlierView) } : {}) })),
   );
 
   server.registerTool(
@@ -188,20 +198,37 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       title: "Change a cart",
       description:
         "Sets the final quantity of products in the cart of one store: 0 removes, everything else in the cart stays. Use it only when the user wants that, with all products in one call. " +
-        "If the cart already has goods that the user did not speak of, ask first whether to keep them. " +
+        "If the cart already has goods that the user did not speak of, ask first whether to keep them; replace removes them. " +
         "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
         "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
-        "goodsTotal includes the otherItems that were not in this call.",
+        "goodsTotal includes the otherItems that were not in this call. undo is the cart before this call: pass it as restore to bring that back.",
       inputSchema: z.object({
         store,
         items: z
           .array(z.object({ id: z.string(), quantity: z.number().int().min(0).max(999).describe("Pieces, or packs of weighed goods") }))
-          .min(1)
-          .max(50),
+          .max(50)
+          .default([]),
+        replace: z.boolean().default(false).describe("true removes everything that is not in items"),
+        restore: z.string().optional().describe("Id from undo, or from earlier in get_cart"),
       }),
       annotations: write,
     },
-    ({ store: name, items }, ctx) => askOne(() => updateCart(name, shops[name], items, ctx.mcpReq.signal), (result) => !result.done.length && !result.problems?.some((p) => p.status === "adjusted"), updateText),
+    ({ store: name, items, replace, restore }, ctx) =>
+      askOne(
+        async () => {
+          const snapshots = createSnapshots();
+          if (restore === undefined) {
+            if (!items.length && !replace) throw new ShopError("There is nothing to change: give items, replace or restore.");
+            return updateCart(name, shops[name], items, ctx.mcpReq.signal, { snapshots, replace: replace ? { keep: [] } : undefined });
+          }
+          if (items.length || replace) throw new ShopError("restore goes alone, without items and replace.");
+          const old = snapshots.read(name).find((s) => s.id === restore);
+          if (!old) throw new ShopError(`There is no earlier cart "${restore}" of ${name}. Call get_cart with earlier to see them. A new login forgets them.`);
+          return updateCart(name, shops[name], old.items, ctx.mcpReq.signal, { snapshots, replace: { keep: old.aside } });
+        },
+        (result) => Boolean(result.problems) && !result.done.length && !result.problems?.some((p) => p.status === "adjusted"),
+        updateText,
+      ),
   );
 
   server.registerTool(
@@ -215,6 +242,25 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       annotations: read,
     },
     ({ stores: list, last }, ctx) => askAll(chosen(list), async (shop) => ({ orders: await shop.orders(last, inTime(ctx.mcpReq.signal)) })),
+  );
+
+  server.registerTool(
+    "shopping_rules",
+    {
+      title: "Shopping rules",
+      description: "Lasting wishes of the user about products, such as 'кешью только жареный'; searches show them. Lists them when called without arguments. Change them only when the user says so.",
+      inputSchema: z.object({
+        add: z.array(z.string().trim().min(3).max(200)).max(10).default([]),
+        remove: z.array(z.string()).max(30).default([]).describe("Exactly as listed"),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    ({ add, remove }) =>
+      askOne(async () => {
+        const preferences = createPreferences();
+        if (!add.length && !remove.length) return { rules: preferences.read().rules };
+        return { rules: preferences.change((saved) => ({ ...saved, rules: editRules(saved.rules, add, remove) })).rules };
+      }),
   );
 
   server.registerTool(

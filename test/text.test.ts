@@ -59,5 +59,5 @@ notPicked, each with its candidates (id|name):
 1|Сыр
 - item: бананы, reason: by weight
 nothingSimilar: хлеб; чай`);
-  assert.match(basketText({ stores: {}, common: { items: 1 }, split: { goodsTotal: 2 } }), /# all stores\ncommon: \{"items":1\}\nsplit: /);
+  assert.match(basketText({ stores: {}, compared: [{ stores: "gippo, green", items: 1 }], split: { goodsTotal: 2 } }), /# all stores\ncompared:\nstores\|items\ngippo, green\|1\nsplit: /);
 });

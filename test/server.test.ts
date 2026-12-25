@@ -46,13 +46,13 @@ test("--stores limits the stores and refuses unknown names", () => {
 test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =>
   withServer([], async (request, home) => {
     const { tools } = await request("tools/list", {});
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products", "set_delivery_address", "update_cart"]);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products", "set_delivery_address", "shopping_rules", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
     // So that a client can allow reading without asking, and ask before each change.
-    assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["compare_basket", false], ["update_cart", true], ["login", false], ["set_delivery_address", true]]);
+    assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["compare_basket", false], ["update_cart", true], ["shopping_rules", false], ["login", false], ["set_delivery_address", true]]);
     // These parts of a definition are in the context of every conversation.
     const size = JSON.stringify(tools.map(({ name, description, inputSchema }: any) => ({ name, description, inputSchema }))).length;
-    assert.ok(size < 8_000, `${size} characters`);
+    assert.ok(size < 9_200, `${size} characters`);
 
     const cart = await request("tools/call", { name: "get_cart", arguments: {} });
     assert.equal(cart.isError, true);
@@ -79,7 +79,7 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
 test("a server with one store has no tools and names of the others", { timeout: 20_000 }, () =>
   withServer(["--stores", "edostavka"], async (request) => {
     const { tools } = await request("tools/list", {});
-    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products", "update_cart"]);
+    assert.deepEqual(tools.map((t: any) => t.name).sort(), ["get_cart", "get_orders", "get_product", "login", "search_products", "shopping_rules", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /gippo|green/i);
   }));
 

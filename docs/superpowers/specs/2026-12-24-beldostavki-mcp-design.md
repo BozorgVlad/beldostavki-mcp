@@ -26,9 +26,10 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 | `search_products` | `queries`, `stores?`, `limit?`, `page?`, `sort?` | all by default |
 | `get_product` | `store`, `id` | one |
 | `compare_basket` | `items`, `stores?`, `find?` | all by default |
-| `get_cart` | `stores?` | all by default |
-| `update_cart` | `store`, `items` | one, required |
+| `get_cart` | `stores?`, `earlier?` | all by default |
+| `update_cart` | `store`, and `items`, `replace` or `restore` | one, required |
 | `get_orders` | `stores?`, `last?` | all by default |
+| `shopping_rules` | `add?`, `remove?` | none |
 | `login` | `store`, `switchAccount?` | one, required |
 | `get_delivery_address` | `store` | `gippo` or `green` |
 | `set_delivery_address` | `store`, `savedId` | `gippo` or `green` |
@@ -101,7 +102,7 @@ The user's address is returned only by the address tools. `last` in `get_orders`
 
 Guideline: at most 80 tokens per product on average in search results. The old servers use about 150 for Gippo and 80 for Green. The table takes 58 on average over the three stores. A test checks the field set and the table.
 
-Names, descriptions and input schemas of all tools together stay under 8,000 characters, because they are in the context of every conversation. A test checks this.
+Names, descriptions and input schemas of all tools together stay under 9,200 characters, because they are in the context of every conversation. A test checks this.
 
 ## Units
 
@@ -149,26 +150,29 @@ For each store:
 - `lines`: `item`, `id`, `quantity`, `match`, `sum`, and the total weight or volume in `amount` if known;
 - `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;
+- `deliveryPrice` and `withDelivery`, what the user pays, when the terms are known. `belowMinOrder` is what the usual delivery still needs; if the express one takes the order, its price is used and `express` says so. An unknown price is left out, never shown as free;
+- on a line that is not the wanted product, `differs`: another amount, percentage or brand, and `sumSameAmount`, its sum recounted to the wanted amount. The wanted product is the first exact pick of the item. Raw or roasted cannot be told from the fields, so the description asks the agent to say what a name leaves open;
 - `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
 - as separate lists: `notPicked` items with their `candidates` or with the reason why they were not looked for; `nothingSimilar`, the names of the items that were looked for in vain; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
-- `delivery`: only what the store itself supplied, otherwise `null`. Gippo's zero price is left out: it may only mean that the current cart is large enough.
+- `delivery`: only what the store itself supplied, otherwise `null`. The price does not depend on what is in the cart now.
 
 For the whole call:
 
-- `common`: totals per store over only the items priced in every store that has any lines, and the names of the items left out;
-- `split`: the cheapest pick for each item, the stores it needs, and the goods total. Picks marked `substitute` are ignored unless nothing else exists. Goods sold by weight are compared by price per kilogram. At equal prices an item joins a store that is needed anyway. The response says how many deliveries the split needs. Its total can exceed that of one store: a cheaper kilogram may come in a larger pack, and a cheap substitute is skipped.
+- `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper;
+- `split`: the cheapest way to buy the list, with delivery and minimum orders. Every group of stores that has all the items is tried; at equal prices the smaller one wins. Picks marked `substitute` are ignored unless nothing else exists. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown` and counted as free. Nothing is moved between stores only to reach a free delivery.
 
 Bags are never part of goods totals.
 
 ### Finding the same product in another store
 
-If an item has no pick in one of the requested `stores`, the server looks for the same product there, in this order (with `find` false only the first two, and the missing items are named in `notPicked`):
+If an item has no pick in one of the requested `stores`, the server looks for the same product there, in this order (with `find` false without the last one, and the missing items are named in `notPicked`):
 
 1. **Remembered pair.** The user's list repeats, so confirmed pairs are kept (see below). Marked `source: "remembered"`.
 2. **Barcode**, between Gippo and Green only. Marked `source: "barcode"`.
-3. **Candidates by attributes.** One search in the target store, filtered by brand, size and percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
+3. **Approved substitute.** The user agreed to it before. Marked `source: "approved"` and `match: "substitute"`, with as many packs as come closest to the wanted amount.
+4. **Candidates by attributes.** One search in the target store, filtered by brand, size and percentage. Up to 3 products are returned in `candidates`, with the fields of a search result. The names that share the most words come first. They are never priced into a total: the agent compares the names, picks one and calls `compare_basket` again, or leaves the item out.
 
-The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. Goods sold by weight are not looked up: the agent picks them, and they are compared by price per kilogram.
+The first two are priced like a pick, with the same number of packs and the `match` of the pick they were found by. The lookups run after the picks are priced. Pricing has 30 seconds of the call, so a slow store leaves the others time to look. A remembered product sold by weight gets as many packs as come closest to the wanted weight.
 
 **Barcode rules**
 
@@ -178,7 +182,8 @@ The first two are priced like a pick, with the same number of packs and the `mat
 
 **Attribute rules**
 
-- The query is the first word of the name, the brand and the percentage. Without a brand it is the first two words that are not a size.
+- Goods sold by weight need only the main word of the name, because most have no brand; other stores may sell them in bags.
+- The query is the first word of the name, the brand and the percentage. After a general word the name starts with the next capital letter: `Продукт из мяса птицы Рулет ароматный` is a `Рулет`. Without a brand it is the first two words that are not a size.
 - Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. Double letters count as one, so `Слуцкий` equals `Слуцкi`. One name may contain the other.
 - A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common, or one if they have only one; short words such as `Чай` must be in the name.
 - Sizes must be equal within 1%, multipacks included: `8х62.5 г` is 500 g. Percentages must be equal if both names have one.
@@ -188,9 +193,15 @@ The first two are priced like a pick, with the same number of packs and the `mat
 **Remembered pairs**
 
 - When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
-- A pair is not saved if the sizes or percentages are known and differ, or if a product is sold by weight.
+- A pair is not saved if the sizes or percentages are known and differ, or if only one of the products is sold by weight. Packs of weighed goods need not be equal.
 - Pairs that share a product are joined. A joined product counts only if its size and percentage do not contradict the picked one.
 - A later `exact` pick replaces the old one. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
+
+**Approved substitutes**
+
+- `approved` on an item is the user's decision: `true` keeps the substitutes picked there, `false` forgets them. It needs an exact pick, the product that the user wanted.
+- They are kept in `~/.beldostavki-mcp/preferences.json` next to the rules, one for each wanted product and store, and work in one direction only.
+- If they cannot be saved, the answer says so and the prices stay.
 
 **Why it works this way (measured 2026-12-24)**
 
@@ -204,15 +215,15 @@ The first two are priced like a pick, with the same number of packs and the `mat
 - In 20 searches on Edostavka, about 10 products were really sold there, judged by name. The rule returned 8 of them. The other 2 were multipacks, which the size rule above now covers.
 - InfoPrice.by finds Evroopt shelf prices by barcode, but its product numbers are not Edostavka's, the prices are from physical stores, and its API uses its own site's key. It is not used.
 
-### Delivery terms known on 2026-12-24
+### Delivery terms known on 2026-12-25
 
 | | Edostavka | Gippo | Green |
 |---|---|---|---|
-| Standard | 0 BYN | 5 BYN, free from 60 | unknown |
+| Standard | 0 BYN | 5 BYN, free from 60 | 4.99 BYN, free from 55 |
 | Minimum order | 79–99 BYN, depends on the slot | unknown | unknown |
 | Express | 11.99 BYN, no minimum | unknown | unknown |
 
-These numbers are not hardcoded. The server reads them from the site and treats them as unknown when the site does not return them. For Edostavka the minimum order is `minOrderAmount` of each slot in `GET basket/slots` (needs a login; lists `standard` and `express`; `0` means no minimum). The answer is about 58 KB for 328 slots, so only the distinct minimums per type are returned to the model. `POST basket/set-slot` changes the user's choice and is never called.
+These numbers are not hardcoded. The server reads them from the site and treats them as unknown when the site does not return them. Gippo gives them with the cart; orders above 20 kg cost more there, which the server does not count. Green gives them in the profile, in kopecks. For Edostavka the price of the next slot is in the profile, and the minimum order is `minOrderAmount` of each slot in `GET basket/slots` (needs a login; lists `standard` and `express`; `0` means no minimum). The answer is about 58 KB for 328 slots, so only the distinct minimums per type are returned to the model. `POST basket/set-slot` changes the user's choice and is never called.
 
 ## Cart
 
@@ -222,6 +233,8 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough.
 - `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
+- `replace` also removes everything that is not in `items`, in the same order: first the new goods, then the removals.
+- Before a cart is changed it is kept in `~/.beldostavki-mcp/carts-<store>.json`, the last ten for each store. The answer gives the id in `undo`, and `get_cart` with `earlier` lists them. `restore` sets the cart to one of them. Goods that were out of stock then are not removed. If the cart cannot be kept, the change goes on and the answer has no `undo`. A new login forgets the carts of that store, because it may be another account.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
 - Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. A product that got in with another amount is `adjusted`, also when the time ended before its amount was set. If a request got no answer it stays `unknown`, because the amount may still change.
 - Edostavka's delivery terms need two more requests, so they are left out when nothing was written or a removal was held back.
@@ -236,6 +249,10 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 **Lock.** Claude, Pi and T3 each start their own server process. Green replaces the whole cart on every write, so two writes at once can lose products; the review reproduced this. The server holds a Windows named pipe, `\\.\pipe\beldostavki-mcp-<store>`, while it changes a cart or an address or saves a login. A second process cannot open the same pipe, and Windows releases it if the owner dies. Another process waits up to 15 seconds, then answers `busy` with nothing written. Calls within one process wait in the same way, because agents send several at once. On other systems version 1 has no lock between processes, and the README says so. The lock cannot stop the user's own browser or phone.
 
 A login is saved under the same lock, so a login in another client cannot split one update across two accounts.
+
+## Rules of the user
+
+`shopping_rules` keeps up to 30 lasting wishes in the user's own words, such as "кешью только жареный", in `~/.beldostavki-mcp/preferences.json`. Answers of `search_products` and `compare_basket` start with them, so every client knows them where products are chosen. The server does not interpret them. The agent changes them only when the user says so.
 
 ## Time budget
 
@@ -314,10 +331,12 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/text.ts` | answers as lines and tables |
 | `src/basket.ts` | `compare_basket`: prices the picks, looks for the missing ones, puts the answer together |
 | `src/cart.ts` | `update_cart` and `set_delivery_address`: checks, order of writes, report |
-| `src/compare.ts` | lines, totals, common totals and the split, no network |
+| `src/compare.ts` | lines, totals, delivery, comparison of stores and the split, no network |
 | `src/size.ts` | size and pack parsing |
 | `src/match.ts` | brand and size rules |
 | `src/remembered.ts` | remembered pairs and their file |
+| `src/preferences.ts` | rules of the user and approved substitutes |
+| `src/snapshots.ts` | carts before the last changes |
 | `src/login/` | login page for Gippo and Green, browser window for Edostavka |
 | `src/session.ts` | saved logins |
 | `src/lock.ts` | lock between processes |
@@ -337,4 +356,4 @@ The three old repositories stay as they are, and any of them can still be connec
 
 ## Out of scope for version 1
 
-Finding the cheapest split with delivery costs, meal planning, price history, automatic substitutions, deciding by name that two products are the same, a CLI, publishing to npm, and a remote server for phone and web.
+Meal planning, price history, automatic substitutions, deciding by name that two products are the same, a CLI, publishing to npm, and a remote server for phone and web.

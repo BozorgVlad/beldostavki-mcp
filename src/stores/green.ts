@@ -2,7 +2,7 @@ import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js"
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
-import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
+import type { AddressStore, Amount, Cart, CartLine, Delivery, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
 
 export const GREEN: Site = {
@@ -63,6 +63,8 @@ interface RawUser {
   deliveryAddressId?: number | null;
   deliveryAddress?: RawAddress | null;
   pickUpStoreId?: number | null;
+  /** In kopecks. The reduced cost applies from its level; a level of zero means there is none. */
+  deliveryType?: { deliveryCost?: number; reducedCost?: number; reducedCostLevel?: number; freeDeliveryLevel?: number } | null;
 }
 interface RawCartLine { productId: number; quantity: number }
 /** The status is "edit" while the user changes an order that is already placed. */
@@ -148,6 +150,15 @@ function totalOf(items: CartLine[]): number | undefined {
 const addressView = (a: RawAddress) => ({ id: String(a.id), address: clean([a.locality, a.street, a.build, a.apartment && `кв. ${a.apartment}`].filter(Boolean).join(", "), 300) });
 const isPickup = (user: RawUser | undefined) => user?.deliveryTypeId === "take_away";
 const hasAddress = (user: RawUser | undefined) => Boolean(isPickup(user) ? user?.pickUpStoreId : user?.deliveryAddress);
+
+function termsOf(user: RawUser | undefined): Delivery | null {
+  const t = user?.deliveryType;
+  if (!t || isPickup(user) || !hasAddress(user)) return null;
+  const free = [t.freeDeliveryLevel, t.reducedCost === 0 ? t.reducedCostLevel : 0].filter((level): level is number => Boolean(level));
+  // A reduced cost above zero has not been seen. Then the price is unknown rather than wrong.
+  const price = t.reducedCostLevel && t.reducedCost ? undefined : money(t.deliveryCost);
+  return price === undefined && !free.length ? null : { price, freeFrom: free.length ? money(Math.min(...free)) : undefined };
+}
 
 /** The active address in the profile has no flat; the saved list has. */
 function activeAddress(user: RawUser, saved: RawAddress[]): RawAddress | undefined {
@@ -302,7 +313,7 @@ export class Green implements AddressStore {
       unavailable: unavailable.length ? unavailable : undefined,
       bags: bags.length ? bags : undefined,
       goodsTotal,
-      delivery: null,
+      delivery: termsOf(ctx.user),
       // The site has no cart page: the cart opens from the header of any page.
       cartUrl: SITE,
       addressRequired: hasAddress(ctx.user) ? undefined : true,
@@ -333,9 +344,8 @@ export class Green implements AddressStore {
     });
   }
 
-  /** The site gives no terms outside the checkout. */
-  async delivery() {
-    return null;
+  async delivery(signal?: AbortSignal) {
+    return termsOf(await this.api.call<RawUser>("GET", "users/me", { signal }));
   }
 
   async #addresses(signal?: AbortSignal) {

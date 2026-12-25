@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { ShopError } from "./errors.js";
+import { replaceFile } from "./session.js";
+import { clean } from "./stores/shared.js";
+import { STORES, type StoreName } from "./stores/types.js";
+
+/** The user agreed to get `takeId` in the store `take` when they want `id` of `store`. Not true the other way round. */
+export interface Substitute { store: StoreName; id: string; take: StoreName; takeId: string }
+export interface Saved { rules: string[]; substitutes: Substitute[] }
+export interface Preferences {
+  /** Never fails: a comparison is worth more than what is remembered for it. */
+  read(): Saved;
+  /** Fails when the file cannot be written, because the user was promised that it is kept. */
+  change(edit: (saved: Saved) => Saved): Saved;
+}
+
+export const MAX_RULES = 30;
+const isStore = (value: unknown): value is StoreName => STORES.includes(value as StoreName);
+
+/** What the user wants in every client: rules in their own words, and substitutes they agreed to. */
+export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "preferences.json")): Preferences {
+  const load = (): Saved => {
+    let saved: any;
+    try {
+      saved = JSON.parse(readFileSync(file, "utf8"));
+    } catch (e) {
+      if (!(e instanceof SyntaxError) && (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+    const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+    return {
+      rules: list(saved?.rules).flatMap((rule) => (typeof rule === "string" ? (clean(rule, 200) ?? []) : [])).slice(0, MAX_RULES),
+      substitutes: list(saved?.substitutes).flatMap((s) =>
+        isStore(s?.store) && isStore(s.take) && typeof s.id === "string" && typeof s.takeId === "string" ? [{ store: s.store, id: s.id, take: s.take, takeId: s.takeId }] : [],
+      ),
+    };
+  };
+  return {
+    read() {
+      try {
+        return load();
+      } catch (e) {
+        console.error("Could not read the preferences", e);
+        return { rules: [], substitutes: [] };
+      }
+    },
+    change(edit) {
+      // ponytail: two processes changing it at the same moment lose one of the changes; use the lock if that matters.
+      const saved = edit(load());
+      replaceFile(file, JSON.stringify(saved, null, 1));
+      return saved;
+    },
+  };
+}
+
+/** Adds and removes rules. One to remove has to be given as it is written. */
+export function editRules(rules: string[], add: string[], remove: string[]): string[] {
+  const unknown = remove.filter((rule) => !rules.includes(rule));
+  if (unknown.length) throw new ShopError(`There is no rule "${unknown[0]}". Give it exactly as in the list: ${rules.join("; ") || "it is empty"}.`);
+  const kept = [...new Set([...rules.filter((rule) => !remove.includes(rule)), ...add.flatMap((rule) => clean(rule, 200) ?? [])])];
+  if (kept.length > MAX_RULES) throw new ShopError(`There can be ${MAX_RULES} rules at most. Ask the user which ones to remove or join.`);
+  return kept;
+}

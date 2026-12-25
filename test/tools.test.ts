@@ -13,7 +13,7 @@ after(() => rmSync(process.env.HOME!, { recursive: true, force: true }));
 
 const product = { id: "1", name: "Молоко", price: 2, byWeight: false, available: true, barcodes: ["4810000000000"] };
 /** Calls one tool of a server whose stores answer from memory. */
-async function call(name: string, args: object) {
+async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }) {
   const asked: unknown[][] = [];
   const shop = {
     isId: () => true,
@@ -24,7 +24,9 @@ async function call(name: string, args: object) {
     products: async (ids: string[]) => ({ products: ids.map(() => ({ value: product })) }),
     delivery: async () => null,
     orders: async (last: number) => (asked.push(["orders", last]), []),
-    cart: async () => ({ items: [{ id: "1", name: "Молоко", quantity: 1 }], cartUrl: "" }),
+    cart: async () => ({ items: Object.entries(cart).map(([id, quantity]) => ({ id, name: "Молоко", quantity })), cartUrl: "" }),
+    put: async (amounts: { id: string; quantity: number }[]) => amounts.map((a) => ({ value: (cart[a.id] = a.quantity) })),
+    remove: async (ids: string[]) => ids.map((id) => ({ value: delete cart[id] })),
   } as any;
   const attempt = { signIn: async (_: unknown, switching: boolean) => (asked.push(["signIn", switching]), "new") } as any;
   const [client, side] = InMemoryTransport.createLinkedPair();
@@ -37,7 +39,8 @@ async function call(name: string, args: object) {
   await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   const result = reply(2);
   await client.send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
-  return { text: (await result).content[0].text as string, asked };
+  const { content, isError } = await result;
+  return { text: content[0].text as string, isError: Boolean(isError), asked, cart };
 }
 
 test("each tool passes its options on and shows its own view", async () => {
@@ -50,4 +53,34 @@ test("each tool passes its options on and shows its own view", async () => {
   const basket = await call("compare_basket", { items, stores: ["green", "gippo"], find: false });
   assert.match(basket.text, /^# (green|gippo)\nstatus: ok/);
   assert.deepEqual(basket.asked, []);
+});
+
+test("a cart can be replaced and brought back in a later call", async () => {
+  const cart = { 1: 2, 2: 5 };
+  const change = await call("update_cart", { store: "green", items: [{ id: "3", quantity: 1 }], replace: true }, cart);
+  assert.deepEqual(cart, { 3: 1 });
+  const undo = /^undo: (\w+)$/m.exec(change.text)![1]!;
+  const { text } = await call("get_cart", { stores: ["green"], earlier: true }, cart);
+  assert.match(text, new RegExp(`^earlier:\nid\\|time\\|products\n${undo}\\|\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\|2$`, "m"));
+  assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, cart)).text, /earlier/);
+  await call("update_cart", { store: "green", restore: undo }, cart);
+  assert.deepEqual(cart, { 1: 2, 2: 5 });
+  // Of another store, together with items, and nothing at all.
+  for (const args of [{ store: "gippo", restore: undo }, { store: "green", restore: undo, items: [{ id: "1", quantity: 1 }] }, { store: "green", restore: undo, replace: true }, { store: "green" }]) {
+    assert.ok((await call("update_cart", args, cart)).isError, JSON.stringify(args));
+  }
+  assert.deepEqual(cart, { 1: 2, 2: 5 });
+  assert.equal((await call("update_cart", { store: "green", replace: true }, {})).isError, false);
+});
+
+test("rules of the user stand above what is found, until they are removed", async () => {
+  assert.doesNotMatch((await call("search_products", { queries: ["кешью"], stores: ["green"] })).text, /rules/);
+  assert.equal((await call("shopping_rules", { add: ["кешью только\nжареный"] })).text, '{"rules":["кешью только жареный"]}');
+  assert.match((await call("search_products", { queries: ["кешью"], stores: ["green"] })).text, /^rules of the user: кешью только жареный\n# green/);
+  const items = [{ name: "молоко", picks: [{ store: "green", id: "1", quantity: 1, match: "exact" }] }];
+  assert.match((await call("compare_basket", { items })).text, /^rules of the user: кешью/);
+  const wrong = await call("shopping_rules", { remove: ["кешью"] });
+  assert.ok(wrong.isError && /exactly as in the list: кешью только жареный/.test(wrong.text));
+  assert.equal((await call("shopping_rules", { remove: ["кешью только жареный"] })).text, '{"rules":[]}');
+  assert.equal((await call("shopping_rules", {})).text, '{"rules":[]}');
 });

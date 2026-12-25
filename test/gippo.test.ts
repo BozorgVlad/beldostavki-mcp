@@ -243,6 +243,8 @@ test("delivery terms do not show the free delivery of another cart as the price"
   assert.equal(await fakeSite({ address: false }).shop.delivery(), null);
   const free = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60 }) : undefined) });
   assert.deepEqual(await free.shop.delivery(), { price: undefined, freeFrom: 60 });
+  const known = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { address: { id: "home" }, products: [], delivery_cost: 0 }, current_free_delivery_min_total: 60, regular_delivery_cost: 5 }) : undefined) });
+  assert.deepEqual(await known.shop.delivery(), { price: 5, freeFrom: 60 });
 });
 
 test("a product is found by barcode only if the code is equal", async () => {

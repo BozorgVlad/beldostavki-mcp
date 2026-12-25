@@ -13,6 +13,8 @@ Everything below works. The three separate servers are no longer needed. Do not 
 Node.js 22 or newer.
 
 ```bash
+git clone https://github.com/BozorgVlad/beldostavki-mcp.git
+cd beldostavki-mcp
 npm install
 npm run build
 claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src/index.js"
@@ -34,13 +36,14 @@ claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src
 | `get_product` | ingredients, nutrition, stock, reviews (Edostavka) |
 | `compare_basket` | prices one shopping list in several stores; not offered with a single store |
 | `get_cart` | carts with totals and known delivery terms |
-| `update_cart` | sets quantities in the cart of one store and reports what the cart really holds afterwards |
+| `update_cart` | sets quantities in the cart of one store, replaces the cart or brings an earlier one back, and reports what it really holds afterwards |
 | `get_orders` | products of past orders |
+| `shopping_rules` | keeps your lasting wishes, such as "only roasted cashews" |
 | `login` | opens a window where you sign in yourself |
 | `get_delivery_address` | saved addresses (Gippo and Green) |
 | `set_delivery_address` | switches to another saved address (Gippo and Green) |
 
-Only `update_cart`, `set_delivery_address` and `login` change anything in a store or a login. `compare_basket` changes no store, but remembers exact pairs on your computer. The others are marked as read-only, so a client can allow them without asking.
+Only `update_cart`, `set_delivery_address` and `login` change anything in a store or a login. `compare_basket` changes no store, but remembers exact pairs and approved substitutes on your computer, and `shopping_rules` keeps your rules there. The others are marked as read-only, so a client can allow them without asking.
 
 ## Signing in
 
@@ -50,15 +53,19 @@ Logins are kept in your home folder and shared with the separate servers: `~/.ed
 
 ## Comparing a list
 
-The agent takes the products of one store, from a past order, a cart or a search, and passes them to `compare_basket`. The answer has the lines and totals of each store, totals over the items found in every store, the cheapest split, and the delivery terms the stores report. It names no winner.
+The agent takes the products of one store, from a past order, a cart or a search, and passes them to `compare_basket`. The answer has the lines of each store and what you pay there with delivery, a comparison of the stores over the goods they share, once for the same goods only and once with substitutes, and the cheapest way to split the list. Sums are recounted to equal amounts, so a smaller pack does not look cheaper. A substitute says how it differs. The answer names no winner.
 
-For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then it offers up to three similar products, which are never counted. Goods sold by weight are left to the agent.
+For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then by a substitute you approved before. Otherwise it offers up to three similar products, which are never counted.
 
 Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file. `gippo-ids.txt` beside it holds the short ids that the agent gets instead of Gippo's long ones; without it the agent has to search again, and pairs with Gippo products are not recognised until it has.
 
 ## Filling a cart
 
 The agent sends the final quantity of each product: pieces, or packs for goods sold by weight. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
+
+The last ten carts of each store are kept on your computer before a change, until you sign in there again. Ask the agent to undo a change or to bring an earlier cart back.
+
+Your rules and approved substitutes are in `~/.beldostavki-mcp/preferences.json`. All clients on this computer share them.
 
 - **Green** keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the cart the agent filled. Open the site in a private window and sign in there, or empty the cart on the site first.
 - **Gippo** resets the payment method when the address changes. You pick it at checkout anyway.

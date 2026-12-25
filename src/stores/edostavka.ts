@@ -2,7 +2,7 @@ import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
-import type { Amount, Cart, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
+import type { Amount, Cart, Delivery, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
 import { cartLine } from "./view.js";
 
 // Only the fields we use; the site returns many more.
@@ -26,6 +26,7 @@ interface RawReviews { ratings?: Record<string, number>; reviews?: { rating?: nu
 interface RawBasket { availableItems?: RawProduct[]; unavailableItems?: RawProduct[]; basketPrice?: { paymentAmount?: number }; expressDeliveryPrice?: number }
 interface RawSearch { listing?: { products?: RawProduct[]; productsAmount?: number }; correction?: string }
 interface RawOrder { id: number; createdAt?: number; totalPrice?: number; products?: RawProduct[] }
+interface RawProfile { currentRecipient?: unknown; dateRegistration?: unknown; earliestDelivery?: { deliveryPrice?: number } | null }
 interface RawSlots { standard?: { minOrderAmount?: number }[]; express?: { minOrderAmount?: number }[] }
 
 /** What the account still lacks before the cart can be changed. */
@@ -120,9 +121,13 @@ export class Edostavka implements Store {
     this.api.clearCache();
   }
 
+  #profile(signal?: AbortSignal, cache = false) {
+    return this.api.call<RawProfile>("GET", "user/short-profile", { signal, cache });
+  }
+
   async accountState(signal?: AbortSignal, cache = false): Promise<AccountState> {
     try {
-      const profile = await this.api.call<{ currentRecipient?: unknown; dateRegistration?: unknown }>("GET", "user/short-profile", { signal, cache });
+      const profile = await this.#profile(signal, cache);
       if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new SiteChanged("edostavka", "no profile");
       // Guests get a profile too, but without a registration date.
       if (!profile.dateRegistration) return "signed_out";
@@ -228,7 +233,7 @@ export class Edostavka implements Store {
       const p = toProduct(raw);
       return cartLine(p, toQuantity(raw, amount), p.price === undefined || amount == null ? undefined : round2(p.price * amount));
     };
-    let delivery: object | null | undefined = terms ? null : undefined;
+    let delivery: Delivery | null | undefined = terms ? null : undefined;
     let note: string | undefined;
     try {
       if (terms) delivery = await this.#terms(b.expressDeliveryPrice, signal);
@@ -264,14 +269,22 @@ export class Edostavka implements Store {
   }
 
   /** The site keeps the minimum order in every slot, about 58 KB for a few numbers. */
-  async #terms(expressPrice: number | undefined, signal?: AbortSignal): Promise<object | null> {
+  async #terms(expressPrice: number | undefined, signal?: AbortSignal): Promise<Delivery | null> {
     const slots = await this.api.call<RawSlots>("GET", "basket/slots", { signal });
     const minimums = (s: RawSlots["standard"]) =>
       [...new Set((Array.isArray(s) ? s : []).flatMap((x) => (typeof x?.minOrderAmount === "number" ? [x.minOrderAmount] : [])))].sort((a, b) => a - b);
     const [standard, express] = [minimums(slots?.standard), minimums(slots?.express)];
     if (!standard.length && !express.length) return null;
+    let price: number | undefined;
+    try {
+      // The slots have no price, the profile has the one of the next slot.
+      price = (await this.#profile(signal, true))?.earliestDelivery?.deliveryPrice;
+    } catch (e) {
+      if (!(e instanceof ShopError)) throw e;
+    }
     return {
-      standard: standard.length ? { minOrder: standard } : undefined,
+      price: standard.length && typeof price === "number" ? price : undefined,
+      minOrder: standard.length ? standard : undefined,
       express: express.length ? { price: expressPrice, minOrder: express } : undefined,
     };
   }

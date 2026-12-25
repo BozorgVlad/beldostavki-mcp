@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closest, isCandidate, mayBeSame, queryFor } from "../src/match.js";
+import { closest, isCandidate, isOtherBrand, mayBeSame, queryFor } from "../src/match.js";
 import type { Product } from "../src/stores/types.js";
 
 const product = (name: string, brand?: string, extra: Partial<Product> = {}): Product => ({ id: "1", name, brand, byWeight: false, available: true, ...extra });
@@ -24,6 +24,22 @@ test("no candidate of another brand, out of stock or sold by weight; an unknown 
   assert.ok(isCandidate(wanted, product("Рис", "Prosto")));
   assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { available: false })));
   assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { byWeight: true })));
+});
+
+test("weighed goods are found by their main word, also in bags, and never for goods in packs", () => {
+  const onion = product("Лук репчатый", undefined, { byWeight: true });
+  assert.ok(isCandidate(onion, product("Лук белый 1 кг")));
+  assert.ok(isCandidate(onion, product("Свежий лук", undefined, { byWeight: true })));
+  assert.ok(!isCandidate(onion, product("Морковь", undefined, { byWeight: true })));
+  assert.ok(!isCandidate(onion, product("Лук", undefined, { byWeight: true, available: false })));
+  assert.ok(mayBeSame(product("Картофель 1 кг", undefined, { byWeight: true }), product("Картофель 2 кг", undefined, { byWeight: true })));
+});
+
+test("a brand is another one only when both are known and no name has the other's", () => {
+  assert.ok(isOtherBrand(product("Палочки", "Любава"), product("Палочки", "KOTAS")));
+  assert.ok(!isOtherBrand(product("Палочки", "Любава"), product("Палочки")));
+  assert.ok(!isOtherBrand(product("Сыр", "Ласковое лето"), product("Сыр Ласковое Лето", "Савушкин")));
+  assert.ok(!isOtherBrand(product("Сыр Ласковое Лето", "Савушкин"), product("Сыр", "Ласковое лето")));
 });
 
 test("a brand may be only in the name, under the name of the factory, or spelled in Belarusian", () => {
@@ -58,6 +74,9 @@ test("the query is the first word, the brand and the percentage", () => {
   assert.equal(queryFor(product("Кефир 2,5% 950 г")), "Кефир 2,5%");
   assert.equal(queryFor(product("Рис,900 гр")), "Рис");
   assert.equal(queryFor(product("7Up, 1 л")), "7Up");
+  assert.equal(queryFor(product("Продукт копчено-вареный из мяса Рулет ароматный 1 кг", "Ганна")), "Рулет Ганна");
+  assert.equal(queryFor(product("П/ф в тесте Подушечки Потешные зам 430г")), "Подушечки Потешные");
+  assert.equal(queryFor(product("Продукт творожный 5%")), "Продукт творожный");
 });
 
 test("the candidate with the same variety comes first", () => {

@@ -61,7 +61,7 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
   });
 }
 
-interface Basket { stores: Record<string, object>; common?: object; split?: object }
+interface Basket { stores: Record<string, object>; compared?: object[]; split?: object; notSaved?: string | undefined }
 /** A comparison. The items that were looked for and not found share one line. */
 export function basketText({ stores, ...all }: Basket): string {
   const nothing = (n: NotPicked) => n.candidates?.length === 0;
@@ -69,7 +69,7 @@ export function basketText({ stores, ...all }: Basket): string {
     const { notPicked = [], ...rest } = store as { notPicked?: NotPicked[] };
     return [name, { ...rest, notPicked: orNothing(notPicked.filter((n) => !nothing(n))), nothingSimilar: orNothing(notPicked.filter(nothing).map((n) => n.item)) }];
   });
-  return [storesText(Object.fromEntries(short)), ...(all.common ? ["# all stores", asText(all)] : [])].join("\n");
+  return [storesText(Object.fromEntries(short)), ...(all.split || all.notSaved ? ["# all stores", asText(all)] : [])].join("\n");
 }
 
 /** The answers of several stores, each under its name. */

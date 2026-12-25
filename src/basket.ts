@@ -1,13 +1,19 @@
-import { type Choice, common, lineView, type Match, MATCHES, problem, split, totals } from "./compare.js";
+import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much, problem, sameAmount, type Source, split, totals } from "./compare.js";
 import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./errors.js";
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
+import { createPreferences, type Preferences, type Substitute } from "./preferences.js";
 import { createMemory, type Memory, type Same } from "./remembered.js";
-import type { Outcome, Product, Store, StoreName } from "./stores/types.js";
+import type { Delivery, Outcome, Product, Store, StoreName } from "./stores/types.js";
 import { searchView } from "./stores/view.js";
 import { within } from "./time.js";
 
 export interface StorePick { store: StoreName; id: string; quantity: number; match: Match }
-export interface Item { name: string; picks: StorePick[] }
+export interface Item {
+  name: string;
+  picks: StorePick[];
+  /** True keeps the substitutes picked here for the next time, false forgets them. */
+  approved?: boolean | undefined;
+}
 
 /** The most search results looked through for the same product. */
 const LOOK_THROUGH = 30;
@@ -20,7 +26,7 @@ interface Side {
   store: StoreName;
   shop: Store;
   note?: string | undefined;
-  delivery: object | null;
+  delivery: Delivery | null;
   /** The store blocked us or went silent: it gets no more requests in this call. */
   stopped?: Unreachable | undefined;
   lines: Choice[];
@@ -33,10 +39,12 @@ export interface NotPicked { item: string; candidates?: object[]; status?: strin
 /** A product that the agent picked in another store, by which the same one is looked for here. */
 type Reference = StorePick & { product: Product };
 interface Wanted { item: string; references: Reference[] }
+interface Remembered { same: Same[]; substitutes: Substitute[] }
 
 function check(shops: Map<StoreName, Store>, items: Item[]) {
   const names = new Set<string>();
-  for (const { name, picks } of items) {
+  for (const { name, picks, approved } of items) {
+    if (approved !== undefined && !picks.some((p) => p.match === "exact")) throw new ShopError(`"${name}" has approved, but no pick with match exact: the product that the user wanted.`);
     if (names.has(name)) throw new ShopError(`Two items are called "${name}". Give each item its own name.`);
     names.add(name);
     if (new Set(picks.map((p) => p.store)).size < picks.length) throw new ShopError(`"${name}" has two picks in one store. Choose one of them.`);
@@ -96,26 +104,24 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
 }
 
 /** Looks for the items that have no pick in this store. */
-async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal, search: boolean) {
+async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Remembered, signal: AbortSignal, search: boolean) {
   const { store, shop } = side;
   /** Why an item is still missing, or what is similar to it. */
   const answers = new Map<Wanted, Omit<NotPicked, "item">>();
   let wanted = items
     .filter(({ picks }) => !picks.some((p) => p.store === store))
     .map(({ name, picks }): Wanted => {
-      const read = picks.flatMap((pick) => (known.has(pick) ? [{ ...pick, product: known.get(pick)! }] : []));
-      // Weighed goods have no brand, and their packs differ: the agent picks them.
-      const references = read.filter((r) => !r.product.byWeight).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
+      const references = picks.flatMap((pick) => (known.has(pick) ? [{ ...pick, product: known.get(pick)! }] : [])).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
       const want = { item: name, references };
-      const why = read.length ? "goods sold by weight need your own pick" : "the picked product could not be read";
-      answers.set(want, { reason: references.length ? "No pick." : `Not looked for: ${why}.` });
+      answers.set(want, { reason: references.length ? "No pick." : "Not looked for: the picked product could not be read." });
       return want;
     });
 
   /** The found product takes over what the agent said about the picked one. */
-  const accept = (found: { want: Wanted; reference: Reference }[], outcomes: Outcome<Product | undefined>[], source: "remembered" | "barcode") => {
+  const accept = (found: { want: Wanted; reference: Reference }[], outcomes: Outcome<Product | undefined>[], source: Source) => {
     const done = new Set<Wanted>();
-    found.forEach(({ want, reference: { quantity, match, product: picked } }, i) => {
+    found.forEach(({ want, reference }, i) => {
+      const { match, product: picked } = reference;
       const outcome = outcomes[i]!;
       if ("error" in outcome) {
         // A remembered product that is no longer sold is simply looked for again.
@@ -123,27 +129,39 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
         return;
       }
       const product = outcome.value;
-      // Pieces and packs cannot be counted alike, and joined pairs may have brought a wrong product.
-      if (!product || product.byWeight || (source === "remembered" && !mayBeSame(picked, product))) return;
-      place(side, { item: want.item, product, quantity, match, source });
+      if (!product) return;
+      const approved = source === "approved";
+      // A code may belong to weighed goods, and joined pairs may have brought a wrong product.
+      if (!approved && (product.byWeight !== picked.byWeight || (source === "remembered" && !mayBeSame(picked, product)))) return;
+      // The same goods in the same packs need the same number of them.
+      const quantity = approved || product.byWeight ? sameAmount(product, reference) : reference.quantity;
+      if (quantity === undefined) return;
+      place(side, { item: want.item, product, quantity, match: approved ? "substitute" : match, source });
       done.add(want);
     });
     wanted = wanted.filter((w) => !done.has(w));
   };
 
-  const pairs = wanted.flatMap((want) => {
-    for (const reference of want.references) {
-      const id = remembered.find((same) => same[reference.store] === reference.id)?.[store];
-      if (id && shop.isId(id)) return [{ want, reference, id }];
-    }
-    return [];
-  });
-  if (pairs.length) accept(pairs, await ask(side, pairs.length, async () => (await shop.products(pairs.map((p) => p.id), signal)).products), "remembered");
+  /** Prices the products that are known to go with the wanted ones. */
+  const fromMemory = async (source: "remembered" | "approved", idFor: (reference: Reference) => string | undefined) => {
+    const found = wanted.flatMap((want) => {
+      for (const reference of want.references) {
+        const id = idFor(reference);
+        if (id && shop.isId(id)) return [{ want, reference, id }];
+      }
+      return [];
+    });
+    if (found.length) accept(found, await ask(side, found.length, async () => (await shop.products(found.map((p) => p.id), signal)).products), source);
+  };
+  await fromMemory("remembered", (r) => remembered.same.find((same) => same[r.store] === r.id)?.[store]);
 
   if (shop.byBarcode) {
     const coded = await withBarcodes(wanted, sides, signal);
     if (coded.length) accept(coded, await ask(side, coded.length, () => shop.byBarcode!(coded.map((c) => c.codes), signal)), "barcode");
   }
+
+  // The same goods come first, so this is only for what the store does not have.
+  await fromMemory("approved", (r) => remembered.substitutes.find((s) => s.store === r.store && s.id === r.id && s.take === store)?.takeId);
 
   const searches = wanted.flatMap((want) => {
     // One with a brand says more, and the exact picks come first.
@@ -175,7 +193,8 @@ async function withBarcodes(wanted: Wanted[], sides: Side[], signal: AbortSignal
     const { store, shop } = side;
     if (!shop.barcodes) continue;
     const here = wanted.flatMap((want) => {
-      const reference = want.references.find((r) => r.store === store);
+      // The codes of weighed goods are the store's own.
+      const reference = want.references.find((r) => r.store === store && !r.product.byWeight);
       return reference && !coded.some((c) => c.want === want) ? [{ want, reference }] : [];
     });
     if (!here.length) continue;
@@ -192,17 +211,40 @@ async function withBarcodes(wanted: Wanted[], sides: Side[], signal: AbortSignal
 function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
   return items.flatMap(({ picks }) => {
     const exact = picks.flatMap((pick) => (pick.match === "exact" && known.has(pick) ? [{ pick, product: known.get(pick)! }] : []));
-    const sound = exact.length > 1 && exact.every((a) => !a.product.byWeight && exact.every((b) => mayBeSame(a.product, b.product)));
+    const sound = exact.length > 1 && exact.every((a) => exact.every((b) => a.product.byWeight === b.product.byWeight && mayBeSame(a.product, b.product)));
     return sound ? [Object.fromEntries(exact.map(({ pick }) => [pick.store, pick.id])) as Same] : [];
   });
 }
 
+/** Keeps or forgets the substitutes of the items where the user has decided. */
+function decided(items: Item[], known: Map<StorePick, Product>, saved: Substitute[]): Substitute[] {
+  return items.reduce((all, { picks, approved }) => {
+    if (approved === undefined) return all;
+    const wanted = picks.filter((p) => p.match === "exact");
+    const fresh = !approved ? [] : wanted.flatMap(({ store, id }) => picks.flatMap((p) => (p.match !== "exact" && known.has(p) ? [{ store, id, take: p.store, takeId: p.id }] : [])));
+    return [...all.filter((s) => !wanted.some((w) => w.store === s.store && w.id === s.id) || (approved && !fresh.some((f) => f.store === s.store && f.id === s.id && f.take === s.take))), ...fresh];
+  }, saved);
+}
+
+/** The product that each item was made from: the first exact pick, or else the first one that could be read. */
+const wantedOf = (items: Item[], known: Map<StorePick, Product>) =>
+  new Map(items.flatMap(({ name, picks }): [string, Much][] => {
+    const read = picks.filter((p) => known.has(p));
+    const pick = read.find((p) => p.match === "exact") ?? read[0];
+    return pick ? [[name, { product: known.get(pick)!, quantity: pick.quantity }]] : [];
+  }));
+
 const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
-interface Options { memory?: Memory; pricingMs?: number; find?: boolean }
+interface Options { memory?: Memory; preferences?: Preferences; pricingMs?: number; find?: boolean }
+
+const pay = ({ lines, delivery }: Side) => {
+  const sums = totals(lines);
+  return { ...sums, ...feeFor(sums.goodsTotal, delivery) };
+};
 
 /** Numbers only: which store is better is for the agent and the user to say. */
-export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, { memory = createMemory(), pricingMs = PRICING_MS, find = true }: Options = {}) {
+export async function compareBasket(shops: Map<StoreName, Store>, items: Item[], signal: AbortSignal, { memory = createMemory(), preferences = createPreferences(), pricingMs = PRICING_MS, find = true }: Options = {}) {
   check(shops, items);
   const known = new Map<StorePick, Product>();
   const answers = await Promise.all(
@@ -215,12 +257,23 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
     }),
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
-  const remembered = memory.read();
+  const remembered = { same: memory.read(), substitutes: preferences.read().substitutes };
   await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal, find)));
   memory.add(confirmed(items, known));
+  let notSaved: string | undefined;
+  if (items.some((i) => i.approved !== undefined)) {
+    try {
+      preferences.change((saved) => ({ ...saved, substitutes: decided(items, known, saved.substitutes) }));
+    } catch (e) {
+      console.error("Could not save the substitutes", e);
+      notSaved = "The approved substitutes could not be saved, so they will be asked for again.";
+    }
+  }
 
   const names = items.map((i) => i.name);
   // A store where nothing was picked or found would leave nothing in common.
+  const wanted = wantedOf(items, known);
+  const terms = new Map(sides.map((s) => [s.store, s.delivery]));
   const choices = new Map(sides.flatMap((s) => (s.lines.length ? [[s.store, s.lines] as const] : [])));
   return {
     stores: Object.fromEntries(
@@ -232,9 +285,9 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
               note: side.note,
               stopped: side.stopped?.message,
               // Zero would look like a price.
-              ...(side.lines.length ? totals(side.lines) : {}),
+              ...(side.lines.length ? pay(side) : {}),
               delivery: side.delivery,
-              lines: side.lines.map(lineView),
+              lines: side.lines.map((c) => lineView(c, wanted.get(c.item))),
               notPicked: orNothing(side.notPicked),
               unavailable: orNothing(side.unavailable),
               failed: orNothing(side.failed),
@@ -242,6 +295,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
           : side,
       ]),
     ),
-    ...(choices.size > 1 ? { common: common(names, choices), split: split(names, choices) } : {}),
+    ...(choices.size > 1 ? { compared: compared(names, choices, wanted), split: split(names, choices, terms) } : {}),
+    notSaved,
   };
 }
