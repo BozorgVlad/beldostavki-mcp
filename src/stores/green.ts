@@ -1,7 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
-import { type Site, SiteApi } from "./site-api.js";
+import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -191,7 +191,7 @@ export class Green implements AddressStore {
       const { total, ids } = await this.#find(st, ctx, { limit, page, sort }, signal);
       const found = await this.#list(ids, ctx.storeId, signal);
       return { total, products: ids.flatMap((id) => found.find((p) => p.id === id) ?? []).map(toProduct) };
-    });
+    }, AT_ONCE);
     return { note: noteFor(ctx), sortApplied: SORTS[sort] ? undefined : "relevance", results };
   }
 
@@ -211,7 +211,7 @@ export class Green implements AddressStore {
 
   async barcodes(ids: string[], signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    return each(ids, async (id) => barcodesOf(await this.#card(id, ctx, signal)));
+    return each(ids, async (id) => barcodesOf(await this.#card(id, ctx, signal)), AT_ONCE);
   }
 
   async byBarcode(codes: string[][], signal?: AbortSignal) {
@@ -224,7 +224,7 @@ export class Green implements AddressStore {
         if (p && barcodesOf(p).some((c) => same.includes(c))) return toProduct(p);
       }
       return undefined;
-    });
+    }, AT_ONCE);
   }
 
   async #card(id: string, { storeId }: Context, signal?: AbortSignal): Promise<RawProduct> {

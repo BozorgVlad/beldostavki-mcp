@@ -52,20 +52,29 @@ export const siteAmount = ({ quantity, packKg = 1 }: Amount) => round3(quantity 
 
 export const NO_SAVED_ADDRESS = "There is no saved address with this id. Take the id from get_delivery_address.";
 
-/** Asks for one item after another. One failure keeps the other results; a lost connection or login stops the rest. */
-export async function each<I, T>(items: I[], one: (item: I) => Promise<T>): Promise<Outcome<T>[]> {
-  const outcomes: Outcome<T>[] = [];
+/**
+ * Asks for one item after another, or for `atOnce` of them together. Writes always go one by one.
+ * One failure keeps the other results; a lost connection or login stops what has not been asked yet.
+ */
+export async function each<I, T>(items: I[], one: (item: I) => Promise<T>, atOnce = 1): Promise<Outcome<T>[]> {
+  const outcomes: Outcome<T>[] = Array(items.length);
+  const left = items.entries();
   let stopped = false;
-  for (const item of items) {
-    try {
-      if (stopped) throw new NotAttempted();
-      outcomes.push({ value: await one(item) });
-    } catch (e) {
-      if (!(e instanceof ShopError)) throw e;
-      if (e instanceof Unreachable || e instanceof NotAttempted || e instanceof LoginRequired) stopped = true;
-      outcomes.push({ error: e });
+  const worker = async () => {
+    // All workers take from the same iterator.
+    for (const [i, item] of left) {
+      try {
+        if (stopped) throw new NotAttempted();
+        outcomes[i] = { value: await one(item) };
+      } catch (e) {
+        const known = e instanceof ShopError;
+        if (!known || e instanceof Unreachable || e instanceof NotAttempted || e instanceof LoginRequired) stopped = true;
+        if (!known) throw e;
+        outcomes[i] = { error: e };
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: atOnce }, worker));
   return outcomes;
 }
 
@@ -79,8 +88,9 @@ export async function together<I>(items: I[], request: () => Promise<unknown>): 
 export async function eachQuery(
   queries: string[],
   one: (query: string) => Promise<{ total?: number | undefined; correctedTo?: string | undefined; products: Product[] }>,
+  atOnce = 1,
 ): Promise<QueryResult[]> {
-  const outcomes = await each(queries, one);
+  const outcomes = await each(queries, one, atOnce);
   const errors = outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
   if (errors[0] && errors.length === queries.length) throw errors[0];
   return outcomes.map((o, i) => ({ query: queries[i]!, ...("error" in o ? failure(o.error) : o.value) }));

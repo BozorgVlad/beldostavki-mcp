@@ -1,7 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
-import { type Site, SiteApi } from "./site-api.js";
+import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, DeliveryAddress, Order, Product, SearchOptions, SearchResult } from "./types.js";
 import { cartLine } from "./view.js";
 
@@ -178,7 +178,7 @@ export class Gippo implements AddressStore {
     const results = await eachQuery(queries, async (search) => {
       const { total, products } = await this.#find(search, limit, page, ctx, signal);
       return { total, products: products.map((p) => toProduct(p, ctx.market.id)) };
-    });
+    }, AT_ONCE);
     return { note: noteFor(ctx), sortApplied: sort === "relevance" ? undefined : "relevance", results };
   }
 
@@ -201,7 +201,7 @@ export class Gippo implements AddressStore {
         if (p) return toProduct(p, ctx.market.id);
       }
       return undefined;
-    });
+    }, AT_ONCE);
   }
 
   async product(id: string, signal?: AbortSignal) {
@@ -226,7 +226,7 @@ export class Gippo implements AddressStore {
   /** The site has no list by ids, so this is one request for each. */
   async products(ids: string[], signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    return { products: await each(ids, async (id) => toProduct(await this.#card(id, ctx, signal), ctx.market.id)), note: noteFor(ctx) };
+    return { products: await each(ids, async (id) => toProduct(await this.#card(id, ctx, signal), ctx.market.id), AT_ONCE), note: noteFor(ctx) };
   }
 
   async #card(id: string, { market }: Context, signal?: AbortSignal): Promise<RawProduct> {

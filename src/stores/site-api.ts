@@ -5,6 +5,8 @@ import { LABEL, type StoreName } from "./types.js";
 
 export const USER_AGENT = "grocery-mcp/0.1 (unofficial)";
 export const REQUEST_MS = 10_000;
+/** Requests to one site at the same time, as a browser that opens a page does. */
+export const AT_ONCE = 3;
 
 export interface Site {
   store: StoreName;
@@ -28,7 +30,8 @@ export interface CallOptions {
 
 /** HTTP access to Gippo and Green: login, errors. Knows nothing about products. */
 export class SiteApi {
-  #queue: Promise<unknown> = Promise.resolve();
+  readonly #lanes: Promise<unknown>[] = Array(AT_ONCE).fill(Promise.resolve());
+  #calls = 0;
 
   constructor(
     private readonly site: Site,
@@ -36,10 +39,11 @@ export class SiteApi {
     private readonly fetchFn: typeof fetch = fetch,
   ) {}
 
-  /** One request at a time, to stay gentle with the site. */
+  /** Never more than `AT_ONCE` requests together, whatever the callers do, to stay gentle with the site. */
   call<T>(method: string, path: string, options: CallOptions = {}): Promise<T> {
-    const run = this.#queue.then(() => this.#send(method, path, options));
-    this.#queue = run.catch(() => {});
+    const lane = this.#calls++ % AT_ONCE;
+    const run = this.#lanes[lane]!.then(() => this.#send(method, path, options));
+    this.#lanes[lane] = run.catch(() => {});
     return run as Promise<T>;
   }
 

@@ -45,6 +45,20 @@ test("each kind of bad answer has its own error", async () => {
   await assert.rejects(new SiteApi(GIPPO, () => undefined, answer("{}")).call("GET", "self"), LoginRequired);
 });
 
+test("a site never gets more than three requests at the same time", async () => {
+  let running = 0;
+  let most = 0;
+  const fetchFn = (async () => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, 5));
+    running--;
+    return new Response("{}");
+  }) as unknown as typeof fetch;
+  const api = new SiteApi(GIPPO, () => "t", fetchFn);
+  await Promise.all(Array.from({ length: 10 }, () => api.call("GET", "self")));
+  assert.equal(most, 3);
+});
+
 test("nothing is sent after the time of the call has ended", async () => {
   let sent = 0;
   const api = new SiteApi(GIPPO, () => "t", (async () => (sent++, new Response("{}"))) as unknown as typeof fetch);

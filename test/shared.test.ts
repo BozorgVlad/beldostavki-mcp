@@ -42,6 +42,35 @@ test("a batch keeps one outcome for each item, and stops after a lost connection
   await assert.rejects(each([1], async () => { throw new TypeError("bug"); }), TypeError);
 });
 
+test("several items are asked together, and the answers keep their order", async () => {
+  let running = 0;
+  let most = 0;
+  const outcomes = await each([30, 10, 20, 5], async (ms) => {
+    most = Math.max(most, ++running);
+    await new Promise((r) => setTimeout(r, ms));
+    running--;
+    return ms;
+  }, 3);
+  assert.deepEqual([outcomes.map((o) => "value" in o && o.value), most], [[30, 10, 20, 5], 3]);
+});
+
+test("a lost connection stops what nobody has asked yet, also when several are asked together", async () => {
+  const asked: number[] = [];
+  const outcomes = await each([1, 2, 3, 4, 5], async (n) => {
+    asked.push(n);
+    await new Promise((r) => setTimeout(r, n * 5));
+    if (n === 1) throw new Unreachable("green");
+    return n;
+  }, 3);
+  assert.deepEqual(asked, [1, 2, 3]);
+  assert.deepEqual(outcomes.map((o) => ("error" in o ? o.error.status : o.value)), ["failed", 2, 3, "not_attempted", "not_attempted"]);
+  // A bug stops the others too, or they would go on after the answer.
+  const after: number[] = [];
+  await assert.rejects(each([1, 2, 3, 4], async (n) => { after.push(n); if (n === 1) throw new TypeError("bug"); await new Promise((r) => setTimeout(r, 5)); }, 2), TypeError);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(after, [1, 2]);
+});
+
 test("codes given by a store itself are not barcodes", () => {
   assert.deepEqual(realBarcodes(["4810319015246", "4810319015246", "46024756", "2200012345678", "02200012345678", "20012345", "00012345", "12345", null, undefined]), ["4810319015246", "46024756"]);
 });
