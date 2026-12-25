@@ -28,7 +28,7 @@ test("a brand, a size or a missing product is named when the name does not tell"
 
 test("a search is a table that names its fields once for each store", () => {
   const text = searchText({
-    edostavka: { results: [{ query: "сметана", total: 97, products: [sourCream, { ...sourCream, id: "3", name: "Сметана | 15%\nid|1", rating: undefined, ratingCount: undefined, available: false }] }, { query: "картофель", products: [potatoes] }] },
+    edostavka: { results: [{ query: "сметана", total: 97, products: [sourCream, { ...sourCream, id: "3", name: "Сметана | 15%\nid|1", rating: undefined, ratingCount: undefined, available: false }] }, { query: "картофель", products: [potatoes, sourCream] }] },
     gippo: { note: "Not signed in.", sortApplied: "relevance", results: [{ query: "a", correctedTo: "b", total: 0, products: [] }, { query: "d", total: "1\n5|Fake" as unknown as number, products: [{ ...potatoes, byWeight: false }] }, { query: "c", status: "failed", reason: "Refused.", siteMessage: "Нет" }] },
     green: { status: "login_required", reason: "Needs a login." },
   });
@@ -37,7 +37,7 @@ id|name|brand|price|per|pack|packPrice|size|unitPrice|rating|ratingCount|availab
 ## сметана: total 97
 1|Сметана Брест-Литовск 20%, 380 г||3.81|||||10.03/kg|5|97
 3|Сметана / 15% id/1|Брест-Литовск|3.81||||380 г|10.03/kg|||false
-## картофель: total unknown
+## картофель: total unknown, also from above: 1
 2|Картофель||0.99|kg|2.5-2.6 kg|2.57
 # gippo
 note: Not signed in.

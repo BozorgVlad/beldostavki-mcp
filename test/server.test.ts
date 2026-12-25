@@ -56,8 +56,7 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
 
     const cart = await request("tools/call", { name: "get_cart", arguments: {} });
     assert.equal(cart.isError, true);
-    const { stores } = JSON.parse(cart.content[0].text);
-    assert.deepEqual(Object.entries(stores).map(([name, s]: any) => [name, s.status]), [["edostavka", "login_required"], ["gippo", "login_required"], ["green", "login_required"]]);
+    assert.deepEqual(cart.content[0].text.match(/^(#|status:).*/gm), ["edostavka", "gippo", "green"].flatMap((name) => [`# ${name}`, "status: login_required"]));
 
     const wrong = await request("tools/call", { name: "get_product", arguments: { store: "gippo", id: "149747" } });
     assert.equal(wrong.isError, true);

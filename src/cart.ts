@@ -3,6 +3,7 @@ import { AddressRequired, type Failure, failure, isUncertain, ShopError, Unconfi
 import { withLock } from "./lock.js";
 import { NO_SAVED_ADDRESS } from "./stores/shared.js";
 import { type AddressStore, type Amount, type Cart, LABEL, type Product, type Store, type StoreName } from "./stores/types.js";
+import type { Done, Problem } from "./text.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute, and one request takes at most 10 seconds. */
@@ -111,8 +112,8 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
       else for (const id of toRemove) reasons.set(id, { status: "not_attempted", reason: "Kept, because something else could not be added. Repeat the removal alone if it is still wanted." });
     }
 
-    const done: object[] = [];
-    const problems: ({ status: string } & Record<string, unknown>)[] = [];
+    const done: Done[] = [];
+    const problems: Problem[] = [];
     for (const { id, quantity } of changes) {
       const bag = before.bags?.find((b) => b.id === id);
       const line = lineOf(after, id);

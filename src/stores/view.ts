@@ -1,5 +1,6 @@
-import { parseSize } from "../size.js";
 import type { Failure } from "../errors.js";
+import { parseSize } from "../size.js";
+import { cell, columnsOf, rowText } from "../text.js";
 import type { CartLine, Product, SearchResult } from "./types.js";
 
 const letters = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]/g, "");
@@ -38,10 +39,9 @@ export function searchView(p: Product) {
 
 /** Every field of a search result, in the order of the table. */
 const COLUMNS = Object.keys(searchView({ id: "", name: "", byWeight: false, available: true }));
-const cell = (value: unknown) => (value === undefined || value === null ? "" : String(value).replace(/\s+/g, " ").replaceAll("|", "/"));
 
 /**
- * What the search of several stores found, as a table: field names are said once for each store.
+ * What the search of several stores found, as a table: field names are said once for each store, and so is each product.
  * Measured on 139 products: 30% fewer tokens than JSON, and models answered questions about it equally well.
  */
 export function searchText(stores: Record<string, SearchResult | Failure>): string {
@@ -52,24 +52,26 @@ export function searchText(stores: Record<string, SearchResult | Failure>): stri
       lines.push(`# ${store}: ${failed(found)}`);
       continue;
     }
-    const tables = found.results.map((r) => ("products" in r ? { ...r, rows: r.products.map((p) => Object.entries(searchView(p)).filter(([, v]) => v !== undefined)) } : r));
-    const used = new Set(tables.flatMap((t) => ("rows" in t ? t.rows.flatMap((row) => row.map(([name]) => name)) : [])));
+    const used = new Set(columnsOf(found.results.flatMap((r) => ("products" in r ? r.products.map(searchView) : []))));
     // In the order of searchView, without the columns that would be empty.
     const columns = COLUMNS.filter((name) => used.has(name));
+    const shown = new Set<string>();
     lines.push(`# ${store}`);
     if (found.note) lines.push(`note: ${cell(found.note)}`);
     if (found.sortApplied) lines.push(`sortApplied: ${found.sortApplied}`);
     if (columns.length) lines.push(columns.join("|"));
-    for (const t of tables) {
-      if (!("rows" in t)) {
-        lines.push(`## ${cell(t.query)}: ${failed(t)}`);
+    for (const r of found.results) {
+      if (!("products" in r)) {
+        lines.push(`## ${cell(r.query)}: ${failed(r)}`);
         continue;
       }
-      const corrected = t.correctedTo ? `, searched as "${cell(t.correctedTo)}"` : "";
-      lines.push(`## ${cell(t.query)}: ${t.rows.length ? `total ${cell(t.total) || "unknown"}` : "no products"}${corrected}`);
-      for (const row of t.rows) {
-        const values = new Map(row);
-        lines.push(columns.map((name) => cell(values.get(name))).join("|").replace(/\|+$/, ""));
+      const corrected = r.correctedTo ? `, searched as "${cell(r.correctedTo)}"` : "";
+      const again = r.products.filter((p) => shown.has(p.id)).map((p) => p.id);
+      lines.push(`## ${cell(r.query)}: ${r.products.length ? `total ${cell(r.total) || "unknown"}` : "no products"}${corrected}${again.length ? `, also from above: ${again.join(" ")}` : ""}`);
+      for (const p of r.products) {
+        if (shown.has(p.id)) continue;
+        shown.add(p.id);
+        lines.push(rowText(columns, searchView(p)));
       }
     }
   }

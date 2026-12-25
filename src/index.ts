@@ -15,6 +15,7 @@ import { Gippo } from "./stores/gippo.js";
 import { Green } from "./stores/green.js";
 import { LABEL, type SearchResult, SORT_NAMES, type Store, type StoreName } from "./stores/types.js";
 import { cardView, searchText } from "./stores/view.js";
+import { basketText, storesText, updateText } from "./text.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute: no reading request starts after this, and one request takes at most 10 seconds. */
@@ -41,17 +42,17 @@ const inTime = (signal: AbortSignal) => within(READ_MS, signal);
 const noneOk = (stores: Record<string, { status: string }>) => Object.values(stores).every((s) => s.status !== "ok");
 
 /** One answer of one store, or of a comparison. */
-async function askOne<T extends object>(work: () => Promise<T>, failed: (result: T) => boolean = () => false) {
+async function askOne<T extends object>(work: () => Promise<T>, failed: (result: T) => boolean = () => false, view: (result: T) => unknown = (result) => result) {
   try {
     const result = await work();
-    return answer(result, failed(result));
+    return answer(view(result), failed(result));
   } catch (e) {
     return answer(failure(e), true);
   }
 }
 
 /** Several stores in parallel. A failed one never hides the others. */
-async function askAll<T extends object>(names: StoreName[], work: (shop: Store) => Promise<T>, view?: (stores: Record<string, T | Failure>) => string) {
+async function askAll<T extends object>(names: StoreName[], work: (shop: Store) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
   const stores = Object.fromEntries(
     await Promise.all(
       names.map(async (name): Promise<[StoreName, (T & { status: string }) | Failure]> => {
@@ -63,7 +64,7 @@ async function askAll<T extends object>(names: StoreName[], work: (shop: Store) 
       }),
     ),
   );
-  return answer(view ? view(stores) : { stores }, noneOk(stores));
+  return answer(view(stores), noneOk(stores));
 }
 
 function createServer(enabled: StoreName[]) {
@@ -147,9 +148,9 @@ function createServer(enabled: StoreName[]) {
           "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store from get_orders, get_cart or a search there: " +
           "the server looks for the same goods in the other stores, except for goods sold by weight. " +
           "source remembered or barcode means found and counted: check its name. candidates are not counted: add the right ones as picks, with amounts that are alike, and call again with find false. " +
-          "match is exact only when brand, variety and size all agree; exact picks are remembered. Only an empty candidates list means that nothing similar was found. " +
+          "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
           "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
-          "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
+          "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. " +
           "Totals are without bags and delivery.",
         inputSchema: z.object({
           items: z
@@ -174,6 +175,7 @@ function createServer(enabled: StoreName[]) {
         askOne(
           () => compareBasket(new Map(chosen(list).map((s) => [s, shops[s]])), items, inTime(ctx.mcpReq.signal), { find }),
           (result) => noneOk(result.stores),
+          basketText,
         ),
     );
   }
@@ -198,7 +200,8 @@ function createServer(enabled: StoreName[]) {
       title: "Change a cart",
       description:
         "Sets the final quantity of products in the cart of one store: 0 removes, everything else in the cart stays. Use it only when the user wants that, with all products in one call. " +
-        "done is what the cart really holds now. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
+        "If the cart already has goods that the user did not speak of, ask first whether to keep them. " +
+        "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
         "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
         "goodsTotal includes the otherItems that were not in this call.",
       inputSchema: z.object({
@@ -210,7 +213,7 @@ function createServer(enabled: StoreName[]) {
       }),
       annotations: write,
     },
-    ({ store: name, items }, ctx) => askOne(() => updateCart(name, shops[name], items, ctx.mcpReq.signal), (result) => !result.done.length && !result.problems?.some((p) => p.status === "adjusted")),
+    ({ store: name, items }, ctx) => askOne(() => updateCart(name, shops[name], items, ctx.mcpReq.signal), (result) => !result.done.length && !result.problems?.some((p) => p.status === "adjusted"), updateText),
   );
 
   server.registerTool(
