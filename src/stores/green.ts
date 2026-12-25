@@ -14,7 +14,6 @@ export const GREEN: Site = {
   message: (data) => (Array.isArray(data?.errors) ? data.errors.map((e: any) => e?.message).filter((m: unknown) => typeof m === "string").join("; ") : data?.errors),
 };
 
-
 /** The store the site shows to guests. */
 const DEFAULT_STORE_ID = 2;
 const SITE = "https://green-dostavka.by";
@@ -137,14 +136,7 @@ function lineTotal(p: Product, quantity: number): number | undefined {
   return p.price === undefined || size === undefined ? undefined : round2(p.price * size * quantity);
 }
 
-function totalOf(items: CartLine[]): number | undefined {
-  let total = 0;
-  for (const { sum } of items) {
-    if (sum === undefined) return undefined;
-    total += sum;
-  }
-  return round2(total);
-}
+const totalOf = (items: CartLine[]) => (items.some((i) => i.sum === undefined) ? undefined : round2(items.reduce((total, i) => total + i.sum!, 0)));
 
 /** No entrance or intercom code: no tool needs them. */
 const addressView = (a: RawAddress) => ({ id: String(a.id), address: clean([a.locality, a.street, a.build, a.apartment && `кв. ${a.apartment}`].filter(Boolean).join(", "), 300) });

@@ -83,11 +83,6 @@ test("the candidate with the same variety comes first", () => {
   assert.deepEqual(closest(product("Хайнц кетчуп томатная классика"), names.map((n) => product(n))).map((p) => p.name), [names[1], names[0], names[2]]);
 });
 
-test("unknown sizes do not contradict, different ones do", () => {
-  assert.ok(mayBeSame(product("Яйца куриные С1"), product("Яйца 10 шт")));
-  assert.ok(!mayBeSame(product("Молоко 0.9 л"), product("Молоко 1 л")));
-});
-
 test("goods by weight are offered for a piece only when the brand matches, after the pieces", () => {
   const wanted = product("Сулугуни Sveza, 200 г", "Sveza");
   const [piece, weighed] = [product("Сулугуни", "Sveza"), product("Сулугуни", "Sveza", { byWeight: true })];

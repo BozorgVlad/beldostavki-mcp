@@ -1,8 +1,9 @@
-import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much, orNothing, problem, sameAmount, type Source, split, totals } from "./compare.js";
+import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much, problem, sameAmount, type Source, split, totals } from "./compare.js";
 import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./errors.js";
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createPreferences, type Preferences, type Substitute } from "./preferences.js";
 import { createMemory, type Memory, type Same } from "./remembered.js";
+import { errorsOf, orNothing } from "./stores/shared.js";
 import type { Delivery, Outcome, Product, Store, StoreName } from "./stores/types.js";
 import { searchView } from "./stores/view.js";
 import { within } from "./time.js";
@@ -62,8 +63,6 @@ function place(side: Side, choice: Choice) {
   if (reason) side.unavailable.push({ item, id: product.id, name: product.name, source, reason });
   else side.lines.push(choice);
 }
-
-const errorsOf = (outcomes: Outcome<unknown>[]) => outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
 
 /** A question about `count` items after the prices are known. A failure is an answer for each item and never spoils the prices. */
 async function ask<T>(side: Side, count: number, work: () => Promise<Outcome<T>[]>): Promise<Outcome<T>[]> {

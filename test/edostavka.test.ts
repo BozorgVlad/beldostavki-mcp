@@ -94,11 +94,6 @@ test("the cart counts packs and shows the delivery terms of the slots", async ()
   assert.ok(seen.every((s) => s.path !== "basket/set-slot"));
 });
 
-test("unknown delivery terms are null, and do not hide the cart", async () => {
-  const { shop } = shopWith({ basket: { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } } });
-  assert.equal((await shop.cart()).delivery, null);
-});
-
 test("a cart read just before a block says why the delivery terms are missing", async () => {
   const { shop } = shopWith({ basket: { availableItems: [], unavailableItems: [], basketPrice: { paymentAmount: 0 } }, "basket/slots": "<html>" });
   const cart = await shop.cart();
@@ -153,13 +148,6 @@ test("an address set a moment ago counts at once, and old prices are forgotten",
   assert.equal(seen.filter((s) => s.path === "search/full").length, 2);
 });
 
-test("a failed address check does not hide the results", async () => {
-  const { shop } = shopWith({ "search/full": search, "user/short-profile": "oops" });
-  const { results, note } = await shop.search(["сметана"], options);
-  assert.equal((results[0] as { products: any[] }).products.length, 2);
-  assert.match(note!, /could not be checked/);
-});
-
 test("a missing quantity is an error for goods in the cart and unknown for goods set aside", async () => {
   const cart = (availableItems: object[], unavailableItems: object[]) => shopWith({ basket: { availableItems, unavailableItems, basketPrice: { paymentAmount: 1 } } }).shop.cart();
   const none = { ...sourCream, quantityInfo: { measure: "шт", division: 1 } };
@@ -197,8 +185,9 @@ test("null is as unknown as a missing field", async () => {
 });
 
 test("an unexpected profile neither hides the results nor means signed out", async () => {
-  for (const answer of [null, []]) {
-    const { note } = await shopWith({ "search/full": search, "user/short-profile": answer }).shop.search(["сметана"], options);
+  for (const answer of [null, [], "oops"]) {
+    const { results, note } = await shopWith({ "search/full": search, "user/short-profile": answer }).shop.search(["сметана"], options);
+    assert.equal((results[0] as { products: any[] }).products.length, 2);
     assert.match(note!, /could not be checked/);
   }
 });

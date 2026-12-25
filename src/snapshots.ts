@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { replaceFile, sessions } from "./session.js";
+import { orElse, readJson, replaceFile, sessions } from "./session.js";
 import type { Cart, StoreName } from "./stores/types.js";
 
 /** A cart as it was before or after a change. */
@@ -33,27 +32,15 @@ const loginMark = (store: StoreName) => createHash("sha256").update(sessions[sto
 export function createSnapshots(dir = join(homedir(), ".beldostavki-mcp"), ownerOf: (store: StoreName) => string = loginMark): Snapshots {
   const fileOf = (store: StoreName) => join(dir, `carts-${store}.json`);
   const load = (store: StoreName): (Snapshot & { owner: string })[] => {
-    try {
-      const saved: unknown = JSON.parse(readFileSync(fileOf(store), "utf8"));
-      const owner = ownerOf(store);
-      return Array.isArray(saved) ? saved.filter((s) => s?.owner === owner && typeof s.id === "string" && Array.isArray(s.items) && Array.isArray(s.aside)) : [];
-    } catch (e) {
-      // Anything else, such as a locked file, must not end in writing over it.
-      if (e instanceof SyntaxError || (e as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw e;
-    }
+    const saved = readJson(fileOf(store));
+    if (!Array.isArray(saved)) return [];
+    const owner = ownerOf(store);
+    return saved.filter((s) => s?.owner === owner && typeof s.id === "string" && Array.isArray(s.items) && Array.isArray(s.aside));
   };
   return {
-    read(store) {
-      try {
-        return load(store).map(({ owner, ...snapshot }) => snapshot);
-      } catch (e) {
-        console.error("Could not read the earlier carts", e);
-        return [];
-      }
-    },
-    save(store, cart, keep) {
-      try {
+    read: (store) => orElse("Could not read the earlier carts", [], () => load(store).map(({ owner, ...snapshot }) => snapshot)),
+    save: (store, cart, keep) =>
+      orElse("Could not save the cart", undefined, () => {
         const old = load(store);
         const canReturn = (i: Cart["items"][number]) => Boolean(i.quantity) && i.available !== false;
         const items = cart.items.filter(canReturn).map(({ id, name, quantity }) => ({ id, name, quantity: quantity! }));
@@ -67,10 +54,6 @@ export function createSnapshots(dir = join(homedir(), ".beldostavki-mcp"), owner
         const kept = old.filter((s, i) => s.id === keep || i > old.length - KEPT);
         replaceFile(fileOf(store), JSON.stringify([...kept, snapshot]));
         return snapshot.id;
-      } catch (e) {
-        console.error("Could not save the cart", e);
-        return undefined;
-      }
-    },
+      }),
   };
 }

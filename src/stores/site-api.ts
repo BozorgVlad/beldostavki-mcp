@@ -1,7 +1,7 @@
-import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
+import { Blocked, LoginRequired, NotAttempted, Unreachable } from "../errors.js";
 import { sessions } from "../session.js";
-import { clean } from "./shared.js";
-import { LABEL, type StoreName } from "./types.js";
+import { dataOf } from "./shared.js";
+import type { StoreName } from "./types.js";
 
 export const USER_AGENT = "grocery-mcp/0.1 (unofficial)";
 export const REQUEST_MS = 10_000;
@@ -101,14 +101,6 @@ export class SiteApi {
     if (res.status === 401 && !guest) throw new LoginRequired(store);
     // Some writes answer with an empty body.
     if (res.ok && !text) return undefined;
-    let data: unknown;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      if (res.status >= 500) throw new Unreachable(store);
-      throw new SiteChanged(store, `HTTP ${res.status}`);
-    }
-    if (res.ok) return data;
-    throw new ShopError(`${LABEL[store]} refused the request: HTTP ${res.status}.`, res.status, clean(this.site.message(data), 300));
+    return dataOf(store, { status: res.status, ok: res.ok, text }, this.site.message);
   }
 }

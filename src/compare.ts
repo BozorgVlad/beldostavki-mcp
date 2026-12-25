@@ -1,6 +1,6 @@
 import { isOtherBrand, sizeOf } from "./match.js";
 import { parsePercent, type Size } from "./size.js";
-import { round2, round3 } from "./stores/shared.js";
+import { orNothing, round2, round3 } from "./stores/shared.js";
 import type { Delivery, Product, StoreName } from "./stores/types.js";
 
 export const MATCHES = ["exact", "similar", "substitute"] as const;
@@ -126,7 +126,6 @@ export function feeFor(goods: number, terms: Delivery | null | undefined) {
   };
 }
 
-export const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 const notExact = (list: Choice[]) => orNothing(list.filter((c) => c.match !== "exact").map((c) => c.item));
 /** Found or picked, the user has agreed to it, amount included. */
 const agreed = (c: Choice) => c.source === "approved" || Boolean(c.approved);

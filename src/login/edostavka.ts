@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { EDOSTAVKA_SITE as SITE, EdostavkaApi } from "../stores/edostavka-api.js";
 import { openBrowser } from "./browser.js";
 import { Edostavka, type AccountState } from "../stores/edostavka.js";
-import { Blocked, LoginRequired, ShopError, WindowClosed } from "../errors.js";
+import { Blocked, ifSignedIn, ShopError, WindowClosed } from "../errors.js";
 import { readPause } from "../stores/edostavka-pause.js";
 import { saveLogin } from "../lock.js";
 import { sessions } from "../session.js";
@@ -40,13 +40,8 @@ const accountState = (token: string) => new Edostavka(new EdostavkaApi(() => tok
 
 /** The saved token, if its account only lacks an address. */
 async function tokenWithoutAddress(): Promise<string | undefined> {
-  try {
-    const token = sessions.edostavka.read();
-    return token && (await accountState(token)) === "no_address" ? token : undefined;
-  } catch (e) {
-    if (e instanceof LoginRequired) return undefined;
-    throw e;
-  }
+  const token = sessions.edostavka.read();
+  return token && (await accountState(token)) === "no_address" ? token : undefined;
 }
 
 /** Opens the site already signed in, so that only the address is left to fill in. */
@@ -120,7 +115,7 @@ export async function loginEdostavka(signal: AbortSignal, switching = false): Pr
   const pausedUntil = readPause();
   if (pausedUntil > Date.now()) throw new Blocked("edostavka", pausedUntil);
   // The saved login stays in use until another one works.
-  const known = switching ? undefined : await tokenWithoutAddress();
+  const known = switching ? undefined : await ifSignedIn(tokenWithoutAddress());
   mkdirSync(sessions.edostavka.dir, { recursive: true, mode: 0o700 });
   removeOldProfiles();
   const profile = mkdtempSync(join(sessions.edostavka.dir, PROFILE_PREFIX));

@@ -23,6 +23,8 @@ test("phone numbers are sent in the form the site uses", () => {
   assert.equal(SMS_SITES.gippo.phone("+375 +375291234567"), "+375291234567");
   assert.equal(SMS_SITES.gippo.phone("+375 80291234567"), "+375291234567");
   assert.equal(SMS_SITES.gippo.phone("+375 80 291 23 45"), undefined);
+  assert.equal(SMS_SITES.green.phone("80 29 123-45-67"), "+375 29 123 45 67");
+  assert.equal(SMS_SITES.green.phone("+7 999 123 45 67"), undefined);
   // Typing and deleting inside the prefix must not grow it.
   assert.deepEqual(["", "37", "+375 2", "80", "29"].map(phoneDigits), ["375", "375", "3752", "375", "37529"]);
 });
@@ -135,12 +137,6 @@ test("one login page sends at most five SMS", { timeout: 10_000 }, () =>
     }
     assert.equal(state.sms, 5);
   }));
-
-test("each store gets the number in its own form", () => {
-  assert.equal(SMS_SITES.gippo.phone("80 29 123-45-67"), "+375291234567");
-  assert.equal(SMS_SITES.green.phone("80 29 123-45-67"), "+375 29 123 45 67");
-  assert.equal(SMS_SITES.green.phone("+7 999 123 45 67"), undefined);
-});
 
 /** Opens a login of a fake store and gives the test its page. */
 async function withPage(site: SmsSite, work: (post: (path: string, body: object) => Promise<any>) => Promise<void>) {

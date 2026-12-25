@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ShopError } from "./errors.js";
-import { replaceFile } from "./session.js";
+import { orElse, replaceFile } from "./session.js";
 import { clean } from "./stores/shared.js";
 import { STORES, type StoreName } from "./stores/types.js";
 
@@ -55,14 +55,7 @@ export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "pr
     };
   };
   return {
-    read() {
-      try {
-        return load(false);
-      } catch (e) {
-        console.error("Could not read the preferences", e);
-        return { rules: [], substitutes: [] };
-      }
-    },
+    read: () => orElse("Could not read the preferences", { rules: [], substitutes: [] }, () => load(false)),
     readAll: () => load(true),
     change(edit) {
       // ponytail: two processes changing it at the same moment lose one of the changes; use the lock if that matters.

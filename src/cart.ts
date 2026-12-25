@@ -1,7 +1,7 @@
 import { feeFor, problem } from "./compare.js";
 import { AddressRequired, type Failure, failure, isUncertain, ShopError, type Status, Unconfirmed } from "./errors.js";
 import { withLock } from "./lock.js";
-import { NO_SAVED_ADDRESS } from "./stores/shared.js";
+import { NO_SAVED_ADDRESS, orNothing } from "./stores/shared.js";
 import type { Snapshots } from "./snapshots.js";
 import { type AddressStore, type Amount, type Cart, LABEL, type Product, type Store, type StoreName } from "./stores/types.js";
 import { within } from "./time.js";
@@ -39,7 +39,6 @@ const quantityOf = (cart: Cart, id: string) => {
   return line ? line.quantity : 0;
 };
 const isOutOfStock = (cart: Cart, id: string) => Boolean(asideOf(cart, id)) || lineOf(cart, id)?.available === false;
-const unlessEmpty = <T>(list: T[]) => (list.length ? list : undefined);
 
 /** Lines that differ though nobody asked for them: another device, or the store itself. */
 function changedLines(before: Cart, after: Cart, asked: string[] = []) {
@@ -182,11 +181,11 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
     return {
       store: name,
       done,
-      problems: unlessEmpty(problems),
-      otherChanges: unlessEmpty(changedLines(before, after, ids)),
-      notRestored: unlessEmpty((old?.aside ?? []).filter((s) => !lineOf(after, s.id) && !asideOf(after, s.id)).map((s) => s.name)),
+      problems: orNothing(problems),
+      otherChanges: orNothing(changedLines(before, after, ids)),
+      notRestored: orNothing((old?.aside ?? []).filter((s) => !lineOf(after, s.id) && !asideOf(after, s.id)).map((s) => s.name)),
       otherItems: after.items.filter((i) => !ids.includes(i.id)).length || undefined,
-      unavailable: unlessEmpty([...after.items, ...(after.unavailable ?? [])].filter((i) => !ids.includes(i.id) && isOutOfStock(after, i.id)).map((i) => i.name)),
+      unavailable: orNothing([...after.items, ...(after.unavailable ?? [])].filter((i) => !ids.includes(i.id) && isOutOfStock(after, i.id)).map((i) => i.name)),
       goodsTotal: after.goodsTotal,
       delivery: after.delivery,
       ...forCheckout(shop, after),
@@ -229,6 +228,6 @@ export async function setAddress(name: StoreName, shop: AddressStore, savedId: s
     } catch (e) {
       return { ...answer(now), note: `The address is switched, but the cart could not be read. Call get_cart and tell the user what changed. ${failure(e).reason}` };
     }
-    return { ...answer(now), cartChanges: unlessEmpty(changedLines(before, after)), goodsTotal: after.goodsTotal, goodsTotalBefore: before.goodsTotal, delivery: after.delivery };
+    return { ...answer(now), cartChanges: orNothing(changedLines(before, after)), goodsTotal: after.goodsTotal, goodsTotalBefore: before.goodsTotal, delivery: after.delivery };
   }, { signal: writing });
 }

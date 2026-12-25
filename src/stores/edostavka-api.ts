@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../errors.js";
+import { Blocked, LoginRequired, NotAttempted, Unreachable } from "../errors.js";
 import { PAUSE_MS, readPause, savePause } from "./edostavka-pause.js";
 import { sessions } from "../session.js";
-import { clean } from "./shared.js";
+import { dataOf } from "./shared.js";
 import { REQUEST_MS, textOf, USER_AGENT } from "./site-api.js";
 
 export const EDOSTAVKA_SITE = "https://edostavka.by";
@@ -119,7 +119,7 @@ export class EdostavkaApi {
       if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
       throw new LoginRequired("edostavka");
     }
-    return parse(answer);
+    return dataOf("edostavka", answer, (data) => Array.isArray(data) && data.map((x) => x?.message).filter(Boolean).join("; "));
   }
 
   #ownToken(guest: boolean | undefined) {
@@ -180,16 +180,3 @@ const rejected = ({ status }: Answer) => status === 401 || status === 403;
 const isPage = ({ text }: Answer) => text.trimStart().startsWith("<");
 /** A page instead of data is the site's check for programs. */
 const blocked = (answer: Answer) => answer.status === 429 || ((answer.status === 200 || answer.status === 403) && isPage(answer));
-
-function parse({ status, ok, text }: Answer): unknown {
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    if (status >= 500) throw new Unreachable("edostavka");
-    throw new SiteChanged("edostavka", `HTTP ${status}`);
-  }
-  if (ok) return data;
-  const message = Array.isArray(data) ? data.map((x) => x?.message).filter(Boolean).join("; ") : "";
-  throw new ShopError(`Edostavka refused the request: HTTP ${status}.`, status, clean(message, 300));
-}

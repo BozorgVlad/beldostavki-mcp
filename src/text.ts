@@ -1,11 +1,10 @@
 import type { NotPicked } from "./basket.js";
 import type { Done, Problem } from "./cart.js";
+import { orNothing } from "./stores/shared.js";
 
 type Fields = Record<string, unknown>;
 const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const isRows = (value: unknown): value is Fields[] => Array.isArray(value) && value.length > 0 && value.every(isFields);
-
-const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
 /** One value on one line, so that a name from a site cannot look like another row or column. */
 export function cell(value: unknown): string {

@@ -15,7 +15,6 @@ export const GIPPO: Site = {
 };
 
 const SITE = "https://gippo-market.by";
-const CART_URL = `${SITE}/basket`;
 
 // Only the fields we use; the site returns many more.
 interface Proposal {
@@ -278,7 +277,7 @@ export class Gippo implements AddressStore {
       goodsTotal,
       siteTotal: data.total,
       delivery: data.address ? { price, freeFrom } : null,
-      cartUrl: CART_URL,
+      cartUrl: `${SITE}/basket`,
       addressRequired: data.market ? undefined : true,
       note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
     };

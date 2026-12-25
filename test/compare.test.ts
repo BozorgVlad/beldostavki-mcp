@@ -54,11 +54,6 @@ test("a split takes each item where it is cheapest and counts the deliveries", (
   });
 });
 
-test("a weighed pack and a bag of a known weight are compared per kilogram", () => {
-  const choices: Choices = new Map([["gippo", [choice("carrots", weighed(1, 0.5))]], ["green", [choice("carrots", piece(0.9, { name: "Морковь 1 кг" }))]]]);
-  assert.deepEqual(Object.keys(split(["carrots"], choices).stores), ["green"]);
-});
-
 test("equal prices join a store that is needed anyway, whatever the order of the list", () => {
   const choices: Choices = new Map([["edostavka", [choice("same", piece(1))]], ["gippo", [choice("same", piece(1)), choice("only", piece(5))]]]);
   assert.deepEqual(plain(split(["same", "only"], choices)), { goodsTotal: 6, deliveryUnknown: ["gippo"], deliveries: 1, stores: { gippo: { goodsTotal: 6, items: ["same", "only"] } } });

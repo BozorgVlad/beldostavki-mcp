@@ -1,4 +1,4 @@
-import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
+import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
 import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, number, round2, round3, siteAmount, together, wholePacks } from "./shared.js";
@@ -128,16 +128,12 @@ export class Edostavka implements Store {
   }
 
   async accountState(signal?: AbortSignal, cache = false): Promise<AccountState> {
-    try {
-      const profile = await this.#profile(signal, cache);
-      if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new SiteChanged("edostavka", "no profile");
-      // Guests get a profile too, but without a registration date.
-      if (!profile.dateRegistration) return "signed_out";
-      return profile.currentRecipient ? "ready" : "no_address";
-    } catch (e) {
-      if (e instanceof LoginRequired) return "signed_out";
-      throw e;
-    }
+    const profile = await ifSignedIn(this.#profile(signal, cache));
+    if (profile === undefined) return "signed_out";
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new SiteChanged("edostavka", "no profile");
+    // Guests get a profile too, but without a registration date.
+    if (!profile.dateRegistration) return "signed_out";
+    return profile.currentRecipient ? "ready" : "no_address";
   }
 
   /** The login window also asks for an address, so both are needed here. */

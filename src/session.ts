@@ -33,6 +33,26 @@ export function replaceFile(file: string, value: string) {
   }
 }
 
+/** Undefined when there is no file yet, or a damaged one. Anything else, such as a locked file, must not end in writing over it. */
+export function readJson(file: string): unknown {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    if (e instanceof SyntaxError || (e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
+/** For what is only kept to help: a file that fails must not fail the call. */
+export function orElse<T>(problem: string, fallback: T, work: () => T): T {
+  try {
+    return work();
+  } catch (e) {
+    console.error(problem, e);
+    return fallback;
+  }
+}
+
 export function createSession(store: StoreName, file: string): Session {
   const valid = VALID[store];
   return {
