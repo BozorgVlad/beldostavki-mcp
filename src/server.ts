@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { compareBasket } from "./basket.js";
-import { setAddress, updateCart } from "./cart.js";
+import { forCheckout, setAddress, updateCart } from "./cart.js";
 import { MATCHES } from "./compare.js";
 import { type Failure, failure, ShopError } from "./errors.js";
 import type { LoginAttempt } from "./login/attempt.js";
@@ -184,14 +184,17 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     {
       title: "Carts",
       description:
-        "The current cart of each store. quantity counts pieces, or packs for goods sold by weight; approx sums may change after weighing. " +
-        "goodsTotal is without bags and delivery. delivery: null means unknown, minOrder lists the minimums of the time slots. " +
-        "Tell the user about unavailable goods. The user checks out at cartUrl." + DATA,
-      inputSchema: z.object({ stores, earlier: z.boolean().default(false).describe("Also lists the carts before the last changes") }),
+        "The current cart of each store. quantity counts pieces, or packs for goods sold by weight, amount is their weight; approx sums may change after weighing. " +
+        "goodsTotal is without bags and delivery, withDelivery without bags. delivery: null means unknown, minOrder lists the minimums of the time slots, belowMinOrder is what the lowest still needs. " +
+        "Tell the user about unavailable goods and what checkout says." + DATA,
+      inputSchema: z.object({ stores, earlier: z.boolean().default(false).describe("Also lists the carts before and after the last changes") }),
       annotations: read,
     },
     ({ stores: list, earlier }, ctx) =>
-      askAll(chosen(list), async (shop, name) => ({ ...(await shop.cart(inTime(ctx.mcpReq.signal))), ...(earlier ? { earlier: createSnapshots().read(name).toReversed().map(earlierView) } : {}) })),
+      askAll(chosen(list), async (shop, name) => {
+        const cart = await shop.cart(inTime(ctx.mcpReq.signal));
+        return { ...cart, ...forCheckout(shop, cart), ...(earlier ? { earlier: createSnapshots().read(name).toReversed().map(earlierView) } : {}) };
+      }),
   );
 
   server.registerTool(
@@ -199,11 +202,13 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     {
       title: "Change a cart",
       description:
-        "Sets the final quantity of products in the cart of one store: 0 removes, everything else in the cart stays. Use it only when the user wants that, with all products in one call. " +
-        "If the cart already has goods that the user did not speak of, ask first whether to keep them; replace removes them. " +
-        "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
-        "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
-        "goodsTotal includes the otherItems that were not in this call. undo is the cart before this call: pass it as restore to bring that back, which removes what was added since.",
+        "Sets the final quantity of products in the cart of one store: 0 removes, everything else stays. Only when the user wants that, with all products in one call. " +
+        "First show the user replacements they have not agreed to, with the total. " +
+        "If the cart has goods the user did not speak of, ask first whether to keep them; replace removes them. " +
+        "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and checkout. adjusted means the store took another quantity. " +
+        "For goods out of stock search the same store and offer two or three replacements, never choosing silently. " +
+        "For not_attempted repeat the same call, unless its reason says otherwise: it writes only what is missing. For unknown call get_cart first. " +
+        "goodsTotal and withDelivery include otherItems, the goods not in this call, but no bags. undo is the cart before this call: as restore it brings that back and removes what was added since.",
       inputSchema: z.object({
         store,
         items: z
@@ -238,7 +243,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       inputSchema: z.object({ stores, last: z.number().int().min(1).max(8).default(3).describe("Orders per store") }),
       annotations: read,
     },
-    ({ stores: list, last }, ctx) => askAll(chosen(list), async (shop) => ({ orders: await shop.orders(last, inTime(ctx.mcpReq.signal)) })),
+    ({ stores: list, last }, ctx) => askAll(chosen(list), async (shop) => ({ orders: await shop.orders(last, inTime(ctx.mcpReq.signal)) }), (found) => withRules(storesText(found))),
   );
 
   server.registerTool(

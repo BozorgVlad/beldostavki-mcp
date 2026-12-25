@@ -1,6 +1,6 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, Delivery, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
@@ -176,8 +176,8 @@ const noteFor = ({ user }: Context) =>
 export class Green implements AddressStore {
   #stores: Promise<RawStore[]> | undefined;
   /** The site sends its own copy of the cart over the one on the server. We can neither see nor clear that copy. */
-  readonly cartWarning =
-    "Tell the user before they open the site: if the cart in their browser is not empty, the site replaces this cart with it. " +
+  readonly checkout =
+    `${CHECKOUT} The cart opens from the header of the page. Tell them before they open the site: if the cart in their browser is not empty, the site replaces this cart with it. ` +
     "Then they should use a private window and sign in there, or empty the cart on the site first, let you fill it again and reload the page.";
 
   constructor(private readonly api = new SiteApi(GREEN)) {}

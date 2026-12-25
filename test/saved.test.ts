@@ -3,13 +3,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, mock, test } from "node:test";
-import { ShopError } from "../src/errors.js";
-import { createPreferences, editRules, MAX_RULES } from "../src/preferences.js";
-import { createSnapshots } from "../src/snapshots.js";
 import type { Cart } from "../src/stores/types.js";
 
 const dir = mkdtempSync(join(tmpdir(), "beldostavki-saved-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
+// The logins of the user are not for tests. Set before the import, which fixes their places.
+process.env.HOME = process.env.USERPROFILE = dir;
+const { ShopError } = await import("../src/errors.js");
+const { createPreferences, editRules, MAX_RULES } = await import("../src/preferences.js");
+const { sessions } = await import("../src/session.js");
+const { createSnapshots } = await import("../src/snapshots.js");
 const cart = (quantity: number | undefined, extra: Partial<Cart> = {}): Cart => ({ items: [{ id: "1", name: "Соль", quantity }], cartUrl: "", ...extra });
 
 test("preferences survive a restart, and a damaged file gives what is sound in it", () => {
@@ -54,11 +57,11 @@ test("the last carts of each store are kept, and only for the same login", () =>
   const ids = () => snapshots.read("green").map((s) => s.id);
   // The same cart again is not another one.
   assert.equal(snapshots.save("green", cart(2, { unavailable: [{ id: "9", name: "Чай" }] })), id);
-  for (let i = 3; i < 13; i++) snapshots.save("green", cart(i), id);
-  // The one that is being brought back stays, next to the last ten.
-  assert.deepEqual([ids().length, ids()[0]], [11, id]);
-  snapshots.save("green", cart(13));
-  assert.deepEqual([ids().length, ids().includes(id!)], [10, false]);
+  for (let i = 3; i < 23; i++) snapshots.save("green", cart(i), id);
+  // The one that is being brought back stays, next to the last twenty.
+  assert.deepEqual([ids().length, ids()[0]], [21, id]);
+  snapshots.save("green", cart(23));
+  assert.deepEqual([ids().length, ids().includes(id!)], [20, false]);
   clock.mock.restore();
   // Without a quantity, or out of stock, a line cannot be put back, but it must not be taken for a new one.
   snapshots.save("gippo", { cartUrl: "", items: [{ id: "1", name: "Сыр" }, { id: "2", name: "Чай", quantity: 1, available: false }, { id: "3", name: "Соль", quantity: 1 }] });
@@ -66,12 +69,33 @@ test("the last carts of each store are kept, and only for the same login", () =>
   login = "two";
   assert.deepEqual(snapshots.read("green"), []);
   login = "one";
-  assert.equal(ids().length, 10);
+  assert.equal(ids().length, 20);
   login = "two";
   snapshots.save("green", cart(1));
   login = "one";
   assert.deepEqual(ids(), []);
-  assert.doesNotMatch(readFileSync(join(dir, "carts", "carts-green.json"), "utf8"), /"login"/);
+});
+
+test("carts belong to the login that is saved, which is not written down", () => {
+  assert.ok(sessions.green.file.startsWith(dir));
+  sessions.green.save("session=secret-one");
+  const snapshots = createSnapshots(join(dir, "real"));
+  const id = snapshots.save("green", cart(2));
+  assert.deepEqual(snapshots.read("green").map((s) => s.id), [id]);
+  assert.doesNotMatch(readFileSync(join(dir, "real", "carts-green.json"), "utf8"), /secret|session/);
+  sessions.green.save("session=secret-two");
+  assert.deepEqual(snapshots.read("green"), []);
+  sessions.green.save("session=secret-one");
+  assert.equal(snapshots.read("green").length, 1);
+});
+
+test("two carts kept in the same millisecond get their own ids", () => {
+  const clock = mock.method(Date, "now", () => 1_800_000_000_000);
+  const snapshots = createSnapshots(join(dir, "fast"), () => "one");
+  const ids = [1, 2, 3].map((quantity) => snapshots.save("green", cart(quantity)));
+  clock.mock.restore();
+  assert.equal(new Set(ids).size, 3);
+  assert.deepEqual(snapshots.read("green").map((s) => s.id), ids);
 });
 
 test("carts that cannot be read are not written over", () => {

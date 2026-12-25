@@ -57,5 +57,8 @@ test("the card adds the link and the stock", () => {
 });
 
 test("a cart line marks sums that depend on weighing", () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(cartLine(potatoes, 1, 2.57))), { id: "2", name: "Картофель", quantity: 1, sum: 2.57, approx: true, size: "pack 2.5-2.6 kg" });
+  assert.deepEqual(JSON.parse(JSON.stringify(cartLine(potatoes, 1, 2.57))), { id: "2", name: "Картофель", quantity: 1, sum: 2.57, approx: true, amount: "2.5-2.6 kg", size: "pack 2.5-2.6 kg" });
+  const amount = (packKg: number | undefined, quantity: number | undefined, packMinKg?: number) => cartLine({ ...potatoes, packKg, packMinKg }, quantity, 1).amount;
+  assert.deepEqual([amount(1.2, 3), amount(1.2, 3, 1), amount(undefined, 3), amount(1.2, undefined)], ["3.6 kg", "3-3.6 kg", undefined, undefined]);
+  assert.equal(cartLine(sourCream, 2, 7.62).amount, undefined);
 });

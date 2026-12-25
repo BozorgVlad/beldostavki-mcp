@@ -90,9 +90,9 @@ Every field must help choose a product or prevent a mistake. Empty values are om
 | Search | `id`, `name`, `price`, `priceWithCard`, `per` (if kg), `pack`, `packPrice`, `size`, `unitPrice`, `minQuantity` and `step` (if above 1), `rating`, `ratingCount`, `oldPrice`, `adultsOnly`, `available: false` | link, stock, `available: true`, gross weight unless no size is known |
 | Search, brand | only if the name does not include it | repeated brand |
 | Product card | everything useful: link, stock, ingredients, nutrition, storage, reviews | the site's internal fields |
-| Cart | `id`, `name`, `quantity`, `sum`, `size`, `unitPrice`, `available: false`, totals, delivery terms, `cartUrl` | other product card fields, the user's address |
-| Orders | `date`, `kind`, `status`, products with `id`, `name` and `quantity` in cart units | receiver, address, phone |
-| `update_cart` | `done` and `problems` for the requested products, `otherChanges`, the number of `otherItems`, new total, delivery terms, `cartUrl`, warnings | the full cart |
+| Cart | `id`, `name`, `quantity`, `amount` of weighed goods, `sum`, `size`, `unitPrice`, `available: false`, totals, delivery terms and what they mean for this cart, `cartUrl`, `checkout` | other product card fields, the user's address |
+| Orders | the rules of the user, `date`, `kind`, `status`, products with `id`, `name` and `quantity` in cart units | receiver, address, phone |
+| `update_cart` | `done` and `problems` for the requested products, `otherChanges`, the number of `otherItems`, new total, delivery terms and what they mean for this cart, `cartUrl`, `checkout` | the full cart |
 
 The store name and notes appear once per store, not on every product.
 
@@ -235,11 +235,11 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - `update_cart` sets the final quantity. 0 removes the product. Other products are left alone.
 - Each product to add is looked up first. What cannot be ordered is not sent. More than the store allows is cut to its limit and reported as `adjusted`. A quantity below the minimum or between two steps is refused.
 - What the cart already holds is not sent again, so repeating a call is cheap and safe.
-- Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough.
+- Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough. With `restore`, so are goods that were in the cart before the call and ran out: they stay there and are reported, but the addition can still be undone.
 - `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - `replace` also removes everything that is not in `items`, in the same order: first the new goods, then the removals.
-- Before a cart is changed it is kept in `~/.beldostavki-mcp/carts-<store>.json`, the last ten for each store. The answer gives the id in `undo`, and `get_cart` with `earlier` lists them. `restore` sets the cart to one of them. Everything that was added since is removed, and named. Lines that were out of stock or had no known quantity cannot be put back: they are not removed, and `notRestored` names those that are gone. An earlier cart is looked up under the lock and only for the login it was kept with, of which the file holds a short hash. The cart being restored is not pushed out by the new one, and a call that changes nothing adds none. If the cart cannot be kept, the change goes on and the answer has no `undo`.
+- A cart is kept in `~/.beldostavki-mcp/carts-<store>.json` just before the first write of a call, and again after the last one, because the browser copy of Green may replace what the call has filled. The last twenty are kept for each store. A call adds one or two, since the cart before it is usually the one after the last call, so at least ten changes can be undone. `undo` is the id of the cart before the call, and `get_cart` with `earlier` lists all of them. `restore` sets the cart to one of them. Everything that was added since is removed, and named. Lines that were out of stock or had no known quantity cannot be put back: they are not removed, and `notRestored` names those that are gone. Problems of a restore are named as in the kept cart, because the store may no longer know the product. An earlier cart is looked up under the lock and only for the login it was kept with, of which the file holds a short hash. The cart being restored is not pushed out by the new ones, and a call that writes nothing adds none. If the cart before the change cannot be kept, the change goes on and the answer has no `undo`; if the one after it cannot, the answer is the same.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
 - Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. A product that got in with another amount is `adjusted`, also when the time ended before its amount was set. If a request got no answer it stays `unknown`, because the amount may still change.
 - Edostavka's delivery terms need two more requests, so they are left out when nothing was written or a removal was held back.
@@ -247,7 +247,9 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - If the cart cannot be read after a write, the whole answer is `unknown` and tells the agent to call `get_cart` first.
 - A write that timed out is `unknown` unless the cart already shows the wanted quantity. It is never repeated.
 - A product kept in the cart but out of stock is reported as unavailable, not as a plain `ok`.
-- The Green warning that the browser may overwrite the cart is kept.
+- `checkout` in `get_cart` and `update_cart` says what the user must know before opening `cartUrl`: sign in with the same phone number as here. In Green also that the cart opens from the page header, and that a cart in the browser that is not empty replaces this one, with what to do. A cart without goods to order has none.
+- With `checkout` come the fields of `compare_basket` about delivery: `deliveryPrice`, `express`, `belowMinOrder`, `someSlotsNeed`, `toFreeDelivery` and `withDelivery`, which is without bags. They are left out when the total or the terms are unknown. The delivery price of a Gippo cart is what the site charges for that cart. If it charges although the cart has reached the sum for a free delivery, as it may for heavy ones, `freeFrom` is left out.
+- `amount` is what all packs of a weighed product weigh together, "3.6 kg" or "3-3.6 kg", so that 3 bananas do not become 3 packs unnoticed. It is left out when the pack is unknown.
 - Bags are listed separately with their ids, cannot be edited and are left out of past orders. Green's write must still send them, because it replaces the whole cart.
 - An address change is verified against the requested id. The response lists the cart lines that changed or ran out, and the total before and after. The active address is not sent again. If only the cart cannot be read afterwards, the answer still has the new address, with a note.
 
@@ -257,7 +259,7 @@ A login is saved under the same lock, so a login in another client cannot split 
 
 ## Rules of the user
 
-`shopping_rules` keeps up to 30 lasting wishes in the user's own words, such as "кешью только жареный", in `~/.beldostavki-mcp/preferences.json`. Answers of `search_products` and `compare_basket` start with them, so every client knows them where products are chosen. The server does not interpret them. The agent changes them only when the user says so.
+`shopping_rules` keeps up to 30 lasting wishes in the user's own words, such as "кешью только жареный", in `~/.beldostavki-mcp/preferences.json`. Answers of `search_products`, `compare_basket` and `get_orders` start with them, so every client knows them where products are chosen, also when a past order is repeated. The server does not interpret them. The agent changes them only when the user says so.
 
 ## Time budget
 
@@ -341,7 +343,7 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/match.ts` | brand and size rules |
 | `src/remembered.ts` | remembered pairs and their file |
 | `src/preferences.ts` | rules of the user and approved substitutes |
-| `src/snapshots.ts` | carts before the last changes |
+| `src/snapshots.ts` | carts before and after the last changes |
 | `src/login/` | login page for Gippo and Green, browser window for Edostavka |
 | `src/session.ts` | saved logins |
 | `src/lock.ts` | lock between processes |

@@ -1,4 +1,4 @@
-import { problem } from "./compare.js";
+import { feeFor, problem } from "./compare.js";
 import { AddressRequired, type Failure, failure, isUncertain, ShopError, type Status, Unconfirmed } from "./errors.js";
 import { withLock } from "./lock.js";
 import { NO_SAVED_ADDRESS } from "./stores/shared.js";
@@ -17,7 +17,7 @@ const BAGS = "The store counts the bags itself.";
 
 /** The final amount in pieces or packs; 0 removes the product. */
 export interface Change { id: string; quantity: number }
-export interface Done { id: string; name?: string | undefined; quantity: number; sum?: number | undefined; approx?: boolean | undefined }
+export interface Done { id: string; name?: string | undefined; quantity: number; sum?: number | undefined; approx?: boolean | undefined; amount?: string | undefined }
 export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string | undefined; requested: number; quantity?: number | undefined }
 interface Options {
   lock?: typeof withLock;
@@ -25,7 +25,7 @@ interface Options {
   lookupMs?: number;
   /** Everything that is not in the changes goes. */
   replace?: boolean | undefined;
-  /** Where the cart is kept before it is changed. */
+  /** Where the cart is kept before and after a change. */
   snapshots?: Snapshots;
   /** The id of an earlier cart, instead of changes. */
   restore?: string | undefined;
@@ -51,6 +51,12 @@ function changedLines(before: Cart, after: Cart, asked: string[] = []) {
     const { name } = [after, before].map((c) => lineOf(c, id) ?? asideOf(c, id)).find(Boolean)!;
     return [{ id, name, was, quantity: now, outOfStock: ranOut || undefined }];
   });
+}
+
+/** What it costs with delivery and how the user gets to it. An empty cart needs neither. */
+export function forCheckout(shop: Store, { items, goodsTotal, delivery }: Cart) {
+  if (!items.length) return {};
+  return { ...(goodsTotal === undefined ? {} : feeFor(goodsTotal, delivery)), checkout: shop.checkout };
 }
 
 /** As much as the store sells at once, in whole steps. */
@@ -109,8 +115,11 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
     }
 
     let after = before;
+    let written = false;
     let undo: string | undefined;
     const write = async (sent: string[], last: boolean, request: () => ReturnType<Store["remove"]>) => {
+      if (!written) undo = snapshots?.save(name, before, restore);
+      written = true;
       try {
         (await request()).forEach((outcome, i) => {
           if (!("error" in outcome)) return;
@@ -124,16 +133,20 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       }
     };
     const toRemove = changes.filter((c) => !c.quantity && (lineOf(before, c.id) || asideOf(before, c.id))).map((c) => c.id);
-    if (amounts.length || toRemove.length) undo = snapshots?.save(name, before, restore);
     if (amounts.length) await write(amounts.map((a) => a.id), !toRemove.length, () => shop.put(amounts, before, writing));
     if (toRemove.length) {
       // A failed swap must not lose the old product. An amount that the store has cut is good enough.
       const isIn = (c: Change) =>
         isThere(after, { id: c.id, quantity: limits.get(c.id) ?? c.quantity }) ||
-        (!reasons.has(c.id) && !isOutOfStock(after, c.id) && lineOf(after, c.id) && quantityOf(after, c.id) !== quantityOf(before, c.id));
+        (!reasons.has(c.id) && !isOutOfStock(after, c.id) && lineOf(after, c.id) && quantityOf(after, c.id) !== quantityOf(before, c.id)) ||
+        // An earlier cart comes back as far as it can: goods that ran out are not lost, they stay in the cart.
+        (old && isOutOfStock(after, c.id) && (lineOf(before, c.id) || asideOf(before, c.id)));
       if (wanted.every(isIn)) await write(toRemove, true, () => shop.remove(toRemove, after, writing));
       else for (const id of toRemove) reasons.set(id, { status: "not_attempted", reason: "Kept, because something else could not be added. Repeat the removal alone if it is still wanted." });
     }
+
+    // The browser copy of Green may replace this cart later.
+    if (written) snapshots?.save(name, after, restore);
 
     const done: Done[] = [];
     const problems: Problem[] = [];
@@ -141,10 +154,11 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       const bag = before.bags?.find((b) => b.id === id);
       const line = lineOf(after, id);
       const [had, now] = [before, after].map((cart) => bag?.quantity ?? quantityOf(cart, id));
-      const title = (line ?? asideOf(after, id) ?? lineOf(before, id) ?? asideOf(before, id) ?? bag)?.name ?? names.get(id);
+      // The kept name first: the store may no longer know the product, and then Green says only that.
+      const title = old?.items.find((i) => i.id === id)?.name ?? (line ?? asideOf(after, id) ?? lineOf(before, id) ?? asideOf(before, id) ?? bag)?.name ?? names.get(id);
       // A line whose quantity the store does not say is still a line.
       if (quantity ? isThere(after, { id, quantity }) : !line && !asideOf(after, id) && !bag) {
-        done.push({ id, name: title, quantity, sum: line?.sum, approx: line?.approx });
+        done.push({ id, name: title, quantity, sum: line?.sum, approx: line?.approx, amount: line?.amount });
         continue;
       }
       // Gippo adds one piece and then sets the amount: the time may end between the two.
@@ -175,9 +189,9 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       unavailable: unlessEmpty([...after.items, ...(after.unavailable ?? [])].filter((i) => !ids.includes(i.id) && isOutOfStock(after, i.id)).map((i) => i.name)),
       goodsTotal: after.goodsTotal,
       delivery: after.delivery,
+      ...forCheckout(shop, after),
       cartUrl: after.cartUrl,
       note: after.note,
-      warning: shop.cartWarning,
       undo: ids.some((id) => quantityOf(before, id) !== quantityOf(after, id)) ? undo : undefined,
     };
   }, { signal: writing });

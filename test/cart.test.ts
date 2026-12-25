@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { mock, test } from "node:test";
 import { PRICING_MS } from "../src/basket.js";
-import { type Change, CHECK_MS, LOOKUP_MS, setAddress, updateCart, WRITE_MS } from "../src/cart.js";
+import { type Change, CHECK_MS, forCheckout, LOOKUP_MS, setAddress, updateCart, WRITE_MS } from "../src/cart.js";
 import { Blocked, LoginRequired, NotAttempted, ShopError, Unreachable } from "../src/errors.js";
 import { READ_MS, SIGNED_IN_MS } from "../src/server.js";
-import type { Snapshot } from "../src/snapshots.js";
+import { createSnapshots, type Snapshot } from "../src/snapshots.js";
 import { each, together } from "../src/stores/shared.js";
 import { REQUEST_MS } from "../src/stores/site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Product } from "../src/stores/types.js";
@@ -42,6 +45,7 @@ function fakeStore({ cart: start = { bread: 1 }, aside = [], bags = {}, look = (
   let reads = 0;
   let address = "home";
   const shop = {
+    checkout: "Sign in.",
     isId: (id: string) => /^[a-z]+$/.test(id),
     async cart(signal: AbortSignal, { delivery = true, beforeChange = false } = {}): Promise<Cart> {
       if (signal.aborted) throw new NotAttempted();
@@ -104,7 +108,7 @@ test("amounts are final, other lines stay, and the answer holds no full cart", a
   assert.deepEqual(r, {
     store: "green",
     done: [{ id: "milk", name: "Product milk", quantity: 3, sum: 6 }, { id: "bananas", name: "Product bananas", quantity: 2, sum: 4 }, { id: "bread", name: "Product bread", quantity: 0 }],
-    otherItems: 1, goodsTotal: 14, delivery: { price: 5 }, cartUrl: "https://example.by/cart",
+    otherItems: 1, goodsTotal: 14, delivery: { price: 5 }, deliveryPrice: 5, withDelivery: 19, cartUrl: "https://example.by/cart", checkout: "Sign in.",
   });
   // The delivery terms are asked for once, at the end.
   assert.deepEqual(fake.log, ["read before a change", "look up milk,bananas", "put milk 3", "put bananas 2 of 1.2 kg", "read", "remove bread", "read with delivery"]);
@@ -394,7 +398,8 @@ test("a product with only a card price can be put into the cart", async () => {
 });
 
 test("every call ends within a minute", () => {
-  assert.ok(LOOKUP_MS < WRITE_MS && WRITE_MS + REQUEST_MS <= CHECK_MS + REQUEST_MS && CHECK_MS + REQUEST_MS < 60_000);
+  // The last write ends while the check may still start requests.
+  assert.ok(LOOKUP_MS < WRITE_MS && WRITE_MS + REQUEST_MS <= CHECK_MS && CHECK_MS + REQUEST_MS < 60_000);
   assert.ok(PRICING_MS < READ_MS && READ_MS + REQUEST_MS < 60_000);
   assert.ok(SIGNED_IN_MS + 30_000 < 60_000);
 });
@@ -404,14 +409,16 @@ const memorySnapshots = () => {
   return { saved, snapshots: { read: () => [], save: (_: unknown, cart: Cart) => `id${saved.push(cart)}` } };
 };
 
-test("the cart is kept before a change, and only a real change offers undo", async () => {
+test("the cart is kept before and after a change, and only a real change offers undo", async () => {
   const { saved, snapshots } = memorySnapshots();
   const fake = fakeStore({ cart: { bread: 1 } });
   assert.equal((await update(fake, { milk: 3 }, { snapshots })).undo, "id1");
-  assert.deepEqual(saved[0]!.items.map((i) => [i.id, i.quantity]), [["bread", 1]]);
+  assert.deepEqual(saved.map((c) => c.items.map((i) => [i.id, i.quantity])), [[["bread", 1]], [["bread", 1], ["milk", 3]]]);
   assert.equal((await update(fake, { milk: 3 }, { snapshots })).undo, undefined);
   assert.equal((await update(fake, { gone: 1 }, { snapshots })).undo, undefined);
-  assert.equal(saved.length, 1);
+  // Everything is held back, so nothing is written.
+  assert.deepEqual(statuses(await update(fake, { gone: 1 }, { snapshots, replace: true })).map((s: any) => s[1]), ["failed", "not_attempted", "not_attempted"]);
+  assert.equal(saved.length, 2);
   const refusing = fakeStore({ onPut: () => true });
   assert.equal((await update(refusing, { milk: 1 }, { snapshots })).undo, undefined);
 });
@@ -456,4 +463,86 @@ test("the earlier cart is looked up under the lock, when the login can no longer
   const switching: Lock = (_store, work) => ((saved = []), work());
   await assert.rejects(update(fake, {}, { restore: "old", snapshots: { read: () => saved, save: () => "new" }, lock: switching }), /no earlier cart "old" of green for this login/);
   assert.deepEqual(fake.writes(), []);
+});
+
+test("undo is the cart before the call, however many carts are kept, and a failed save after it changes nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "beldostavki-cart-"));
+  try {
+    const snapshots = createSnapshots(dir, () => "one");
+    const fake = fakeStore({ cart: { bread: 1 } });
+    const undos: string[] = [];
+    for (let milk = 1; milk <= 30; milk++) {
+      // Somebody else changes the cart between the calls, so each one adds two.
+      fake.cart.set("eggs", milk);
+      undos.push((await update(fake, { milk }, { snapshots })).undo);
+    }
+    const ids = () => snapshots.read("green").map((s) => s.id);
+    assert.deepEqual(undos.slice(-10).filter((id) => !ids().includes(id)), []);
+    // The oldest one that is kept: neither save of this call may push it out.
+    const oldest = snapshots.read("green")[0]!;
+    fake.cart.set("eggs", 99);
+    const { undo } = await update(fake, {}, { restore: oldest.id, snapshots });
+    assert.ok(ids().includes(oldest.id));
+    assert.deepEqual(snapshots.read("green").find((s) => s.id === undo)!.items.map((i) => [i.id, i.quantity]), [["bread", 1], ["eggs", 99], ["milk", 30]]);
+    // What the call left is there too, for when the browser copy of Green replaces it.
+    assert.deepEqual(snapshots.read("green").at(-1)!.items.map((i) => [i.id, i.quantity]), [...fake.cart]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  let saves = 0;
+  const r = await update(fakeStore(), { milk: 1 }, { snapshots: { read: () => [], save: () => (saves++ ? undefined : "first") } });
+  assert.deepEqual([saves, r.undo, r.problems], [2, "first", undefined]);
+});
+
+test("an addition can be undone although another product ran out since", async () => {
+  const ranOut = ({ id }: CartLine) => (id === "bread" ? { available: false as const } : {});
+  catalog.bread = product("bread", { available: false });
+  try {
+    const undoEggs = async (fake: ReturnType<typeof fakeStore>, options: object) => statuses(await update(fake, {}, { snapshots: kept(earlier({ milk: 1, bread: 1 })), ...options }));
+    const line = fakeStore({ cart: { milk: 1, bread: 1, eggs: 1 }, look: ranOut });
+    assert.deepEqual([await undoEggs(line, { restore: "old" }), [...line.cart.keys()]], [[["bread", "failed", 1]], ["milk", "bread"]]);
+    const aside = fakeStore({ cart: { milk: 1, eggs: 1 }, aside: ["bread"] });
+    assert.deepEqual([(await undoEggs(aside, { restore: "old" })).map((s: any) => s[0]), [...aside.cart.keys()], aside.aside], [["bread"], ["milk"], ["bread"]]);
+    // Gone from the cart, so what is there now stays.
+    const gone = fakeStore({ cart: { milk: 1, eggs: 1 } });
+    assert.deepEqual([await undoEggs(gone, { restore: "old" }), gone.writes()], [[["bread", "failed", 0], ["eggs", "not_attempted", 1]], []]);
+    // Put back, but it ran out on the way: it was not in the cart before.
+    catalog.bread = product("bread");
+    const late = fakeStore({ cart: { milk: 1, eggs: 1 }, look: ranOut });
+    assert.deepEqual([await undoEggs(late, { restore: "old" }), late.cart.has("eggs")], [[["bread", "failed", 1], ["eggs", "not_attempted", 1]], true]);
+    // Other calls still hold back.
+    for (const [changes, options] of [[{ milk: 1, bread: 1 }, { replace: true }], [{ bread: 1, eggs: 0 }, {}]] as const) {
+      const other = fakeStore({ cart: { milk: 1, bread: 1, eggs: 1 }, look: ranOut });
+      await update(other, changes, options);
+      assert.deepEqual(other.writes().filter((w) => w.startsWith("remove")), []);
+    }
+  } finally {
+    catalog.bread = product("bread");
+  }
+});
+
+test("a product that the store no longer knows is named from the earlier cart", async () => {
+  const snapshots = kept(earlier({ vanished: 1, lost: 1 }));
+  const fake = fakeStore({ cart: { lost: 1 }, look: () => ({ name: "not sold in this store", available: false }) });
+  const r = await update(fake, {}, { restore: "old", snapshots });
+  assert.deepEqual(r.problems.map((p: any) => [p.id, p.name]), [["vanished", "Product vanished"], ["lost", "Product lost"]]);
+});
+
+test("weighed goods say how much they weigh together", async () => {
+  const fake = fakeStore({ look: ({ id }) => (id === "bananas" ? { amount: "3.6 kg" } : {}) });
+  assert.deepEqual((await update(fake, { bananas: 3, milk: 1 })).done.map((d: any) => d.amount), ["3.6 kg", undefined]);
+});
+
+test("the way to the checkout and the money are told only for a cart with goods", async () => {
+  const shop = { checkout: "Sign in." } as unknown as AddressStore;
+  const line = { id: "a", name: "A", quantity: 1 };
+  const view = (cart: Partial<Cart>) => plain(forCheckout(shop, { items: [line], cartUrl: "", ...cart }));
+  const delivery = { price: 5, freeFrom: 60 };
+  assert.deepEqual(view({ goodsTotal: 40, delivery }), { deliveryPrice: 5, toFreeDelivery: 20, withDelivery: 45, checkout: "Sign in." });
+  assert.deepEqual(view({ goodsTotal: 70, delivery }), { deliveryPrice: 0, withDelivery: 70, checkout: "Sign in." });
+  assert.deepEqual(view({ goodsTotal: 40, delivery: { price: 0, minOrder: [79, 99] } }), { belowMinOrder: 39, checkout: "Sign in." });
+  for (const unknown of [{ goodsTotal: 40, delivery: null }, { goodsTotal: 40 }, { delivery }]) assert.deepEqual(view(unknown), { checkout: "Sign in." });
+  assert.deepEqual(view({ items: [], goodsTotal: 0, delivery }), {});
+  const emptied = await update(fakeStore(), { bread: 0 });
+  assert.deepEqual([emptied.checkout, emptied.withDelivery], [undefined, undefined]);
 });

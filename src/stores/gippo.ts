@@ -1,6 +1,6 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
-import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
+import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
 import { createShortIds, type Ids } from "./short-ids.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, DeliveryAddress, Order, Product, SearchOptions, SearchResult } from "./types.js";
@@ -157,6 +157,7 @@ function noteFor({ basket, chosen }: Context): string | undefined {
 }
 
 export class Gippo implements AddressStore {
+  readonly checkout = CHECKOUT;
   #defaultMarket: Promise<RawMarket> | undefined;
 
   constructor(
@@ -260,18 +261,22 @@ export class Gippo implements AddressStore {
   }
 
   async cart(signal?: AbortSignal): Promise<Cart> {
-    const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
+    const { data, current_free_delivery_min_total } = await this.#basket(signal);
     const products = list("gippo", data.products, "data.products").map((p) => ({ ...p, qty: number("gippo", p.basket?.qty, "basket.qty") }));
     const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id, this.ids), packs(p), p.basket?.total_price);
     const bags = products.filter((p) => p.is_package).map((p) => ({ id: idOf(p, this.ids), name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
+    // The site counts the bags in.
+    const goodsTotal = data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0));
+    // What the site charges for this very cart. A heavy one may cost something at any sum, so then no level is told.
+    const [price, level] = [known(data.delivery_cost), known(current_free_delivery_min_total) || undefined];
+    const freeFrom = price && level && goodsTotal !== undefined && goodsTotal >= level ? undefined : level;
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
       bags: bags.length ? bags : undefined,
-      // The site counts the bags in.
-      goodsTotal: data.products_total === undefined ? undefined : round2(data.products_total - (data.package_cost ?? 0)),
+      goodsTotal,
       siteTotal: data.total,
-      delivery: data.address ? { price: data.delivery_cost, freeFrom: freeFrom || undefined } : null,
+      delivery: data.address ? { price, freeFrom } : null,
       cartUrl: CART_URL,
       addressRequired: data.market ? undefined : true,
       note: !data.market ? NO_ADDRESS : data.address ? undefined : PICKUP,
@@ -299,11 +304,12 @@ export class Gippo implements AddressStore {
   }
 
   async delivery(signal?: AbortSignal) {
-    const { data, current_free_delivery_min_total: freeFrom, regular_delivery_cost } = await this.#basket(signal);
+    const { data, current_free_delivery_min_total, regular_delivery_cost } = await this.#basket(signal);
     // `delivery_cost` is for the current cart. Zero may only mean that this cart is large enough.
     // ponytail: orders above 20 kg cost more, but weights are not known for every product.
-    const price = regular_delivery_cost ?? (data.delivery_cost || undefined);
-    return data.address && (price || freeFrom) ? { price, freeFrom: freeFrom || undefined } : null;
+    const price = known(regular_delivery_cost) ?? (known(data.delivery_cost) || undefined);
+    const freeFrom = known(current_free_delivery_min_total) || undefined;
+    return data.address && (price || freeFrom) ? { price, freeFrom } : null;
   }
 
   async #addresses(signal?: AbortSignal) {

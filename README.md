@@ -63,11 +63,13 @@ Pairs that the agent marks as exactly the same product are kept in `~/.beldostav
 
 The agent sends the final quantity of each product: pieces, or packs for goods sold by weight. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
 
-The last ten carts of each store are kept on your computer before a change, and can be brought back while you stay signed in. Ask the agent to undo a change or to bring an earlier cart back.
+The last twenty carts of each store, before and after changes, are kept on your computer, enough to undo about ten changes. They can be brought back while you stay signed in: ask the agent to undo a change or to bring an earlier cart back. Goods that have run out since stay as they are and do not stop the rest.
+
+To order, sign in on the site with the same phone number as here, or you will see another cart or an empty one. The agent tells you this together with what you pay with delivery, without bags.
 
 Your rules and approved substitutes are in `~/.beldostavki-mcp/preferences.json`. All clients on this computer share them.
 
-- **Green** keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the cart the agent filled. Open the site in a private window and sign in there, or empty the cart on the site first.
+- **Green** opens the cart from the header of any page. It also keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the cart the agent filled. Open the site in a private window and sign in there, or empty the cart on the site first. If it has already happened, empty the cart on the site, ask the agent to bring the filled one back, and reload the page.
 - **Gippo** resets the payment method when the address changes. You pick it at checkout anyway.
 - **Edostavka** asks for a delivery address first. You set it in the window that `login` opens.
 

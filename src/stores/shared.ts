@@ -52,6 +52,12 @@ export function day(value: string | number | undefined): string | undefined {
 /** Kilograms or pieces, as Edostavka and Gippo count them. 3 * 2.6 is not exact in floating point. */
 export const siteAmount = ({ quantity, packKg = 1 }: Amount) => round3(quantity * packKg);
 
+/** Unknown rather than wrong: null would count as zero, and text would be joined to a number instead of added. */
+export const known = (value: unknown) => (typeof value === "number" ? value : undefined);
+
+/** The browser of the user has a login of its own. */
+export const CHECKOUT = "Tell the user to sign in at cartUrl with the same phone number as here: without that, or in another account, they see another cart or an empty one.";
+
 export const NO_SAVED_ADDRESS = "There is no saved address with this id. Take the id from get_delivery_address.";
 
 /**
