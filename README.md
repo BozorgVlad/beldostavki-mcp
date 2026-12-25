@@ -54,7 +54,7 @@ The agent takes the products of one store, from a past order, a cart or a search
 
 For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then it offers up to three similar products, which are never counted. Goods sold by weight are left to the agent.
 
-Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file. `gippo-ids.txt` beside it holds the short ids that the agent gets instead of Gippo's long ones.
+Pairs that the agent marks as exactly the same product are kept in `~/.beldostavki-mcp/matches.json`, store names and product ids only. A later exact pick replaces a wrong pair. To forget all pairs, delete the file. `gippo-ids.txt` beside it holds the short ids that the agent gets instead of Gippo's long ones; without it the agent has to search again, and pairs with Gippo products are not recognised until it has.
 
 ## Filling a cart
 

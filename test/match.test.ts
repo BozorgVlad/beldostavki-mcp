@@ -37,6 +37,8 @@ test("goods without a brand are compared by their words", () => {
   const wanted = product("Лепешка Roti замороженная, 450 г");
   assert.ok(isCandidate(wanted, product("Лепешка Roti", "Ризык")));
   assert.ok(!isCandidate(wanted, product("Лепешка тонкая 450 г", "Ризык")));
+  assert.ok(isCandidate(product("Сметана, 400 г"), product("Сметана 400 г", "Минская марка")));
+  assert.ok(!isCandidate(product("Сметана, 400 г"), product("Кефир 400 г", "Минская марка")));
 });
 
 test("a short brand must be equal, a longer one may be part of the other", () => {
@@ -50,6 +52,7 @@ test("the query is the first word, the brand and the percentage", () => {
   assert.equal(queryFor(product("Сыр плавленый, 200 г", "Сыробогатов")), "Сыр Сыробогатов");
   assert.equal(queryFor(product("Лепешка Roti замороженная, 450 г")), "Лепешка Roti");
   assert.equal(queryFor(product("Сметана")), "Сметана");
+  assert.equal(queryFor(product("Молоко, 1 л")), "Молоко");
 });
 
 test("the candidate with the same variety comes first", () => {

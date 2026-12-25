@@ -146,7 +146,8 @@ test("a second call can price the picks alone", async () => {
   const green = fakeStore({ goods: [product("1", 3)], found: [product("2", 3, cream)] });
   const items = [item("сметана", pick("gippo", "a")), item("молоко", pick("green", "1"))];
   const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2, cream)] }), green }, items, undefined, { find: false });
-  assert.deepEqual([stores.green.goodsTotal, stores.green.notPicked], [3, undefined]);
+  // The missing item is named, so that the total is not taken for the whole list.
+  assert.deepEqual([stores.green.goodsTotal, stores.green.notPicked], [3, [{ item: "сметана", reason: "No pick." }]]);
   assert.deepEqual(green.asked, ["products 1", "delivery"]);
 });
 

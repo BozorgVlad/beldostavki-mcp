@@ -20,12 +20,12 @@ orders, each with its products (id|name|quantity):
 status: ok
 orders: none
 delivery: null`);
-  assert.equal(asText({ items: [{ id: "1", approx: undefined, sum: 0 }, { id: "2", available: false }], delivery: { price: 5 }, names: ["a", "b"] }), `items:
+  assert.equal(asText({ items: [{ id: "1", approx: undefined, sum: 0 }, { id: "2", available: false }], delivery: { price: 5 }, names: ["a", "b; c"] }), `items:
 id|sum|available
 1|0
 2||false
 delivery: {"price":5}
-names: a; b`);
+names: a; b, c`);
 });
 
 test("a changed cart names what is in it, and only the ids of the rest", () => {

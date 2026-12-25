@@ -25,7 +25,7 @@ export function asText(answer: object): string {
     if (value === undefined) continue;
     if (!isRows(value)) {
       const list = Array.isArray(value) && value.every((v) => typeof v !== "object");
-      lines.push(`${name}: ${list ? value.map(cell).join("; ") || "none" : value === null ? "null" : cell(value)}`);
+      lines.push(`${name}: ${list ? value.map((v) => cell(v).replaceAll(";", ",")).join("; ") || "none" : value === null ? "null" : cell(value)}`);
       continue;
     }
     const inner = Object.keys(value.find((row) => Object.values(row).some(isRows)) ?? {}).find((key) => value.some((row) => isRows(row[key])));

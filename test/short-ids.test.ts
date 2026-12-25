@@ -35,15 +35,24 @@ test("a short id is the same everywhere and can be read back by another process"
 
 test("two products never share an id, and one product never has two", () =>
   inFolder(async (file) => {
-    const id = createShortIds(file).short(bread);
+    const id = createShortIds(join(file, "..", "other.txt")).short(bread);
+    const running = createShortIds(file);
+    running.short(milk);
     await saved();
-    // As if another product had got this short id before.
-    writeFileSync(file, `${id} ${milk}\n${id} ${bread}\n`);
+    // As if another product had got this short id before, and a line had been cut off.
+    writeFileSync(file, `g7 994675a4-24\n${id} ${milk}\n`);
+    // A process that has read the file earlier sees it too.
     const ids = createShortIds(file);
+    for (const each of [ids, running]) assert.equal(each.short(bread), bread);
+    assert.equal(ids.full("g7"), undefined);
     assert.deepEqual([ids.short(bread), ids.full(bread), ids.full(id)], [bread, bread, milk]);
     // This one has a short id, so the long one is refused.
     assert.equal(ids.full(milk), undefined);
     assert.equal(ids.full("../self"), undefined);
+    // Two processes gave it out at the same moment.
+    writeFileSync(file, `${id} ${milk}\n${id} ${bread}\n`);
+    const later = createShortIds(file);
+    assert.deepEqual([later.full(id), later.short(bread), later.full(bread)], [undefined, bread, bread]);
   }));
 
 test("the site gets its own ids, the model the short ones", () =>

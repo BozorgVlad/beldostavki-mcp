@@ -94,7 +94,7 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
 }
 
 /** Looks for the items that have no pick in this store. */
-async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal) {
+async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal, search: boolean) {
   const { store, shop } = side;
   /** Why an item is still missing, or what is similar to it. */
   const answers = new Map<Wanted, object>();
@@ -106,7 +106,7 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
       const references = read.filter((r) => !r.product.byWeight).sort((a, b) => MATCHES.indexOf(a.match) - MATCHES.indexOf(b.match));
       const want = { item: name, references };
       const why = read.length ? "goods sold by weight need your own pick" : "the picked product could not be read";
-      answers.set(want, { reason: `Not looked for: ${why}.` });
+      answers.set(want, { reason: references.length ? "No pick." : `Not looked for: ${why}.` });
       return want;
     });
 
@@ -148,7 +148,7 @@ async function complete(side: Side, sides: Side[], items: Item[], known: Map<Sto
     const reference = want.references.find((r) => r.product.brand) ?? want.references[0];
     return reference ? [{ want, product: reference.product, query: queryFor(reference.product) }] : [];
   });
-  if (searches.length) {
+  if (search && searches.length) {
     const options = { limit: LOOK_THROUGH, page: 1, sort: "relevance" } as const;
     const outcomes = await ask(side, searches.length, async () => (await shop.search(searches.map((x) => x.query), options, signal)).results.map((value) => ({ value })));
     searches.forEach(({ want, product }, i) => {
@@ -214,7 +214,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
   const remembered = memory.read();
-  if (find) await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal)));
+  await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal, find)));
   memory.add(confirmed(items, known));
 
   const names = items.map((i) => i.name);

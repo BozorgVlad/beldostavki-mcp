@@ -147,7 +147,7 @@ function createServer(enabled: StoreName[]) {
         description:
           "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store from get_orders, get_cart or a search there: " +
           "the server looks for the same goods in the other stores, except for goods sold by weight. " +
-          "source remembered or barcode means found and counted: check its name. candidates are not counted: add the right ones as picks, with amounts that are alike, and call again with find false. " +
+          "source remembered or barcode means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, with amounts that are alike, and call again with find false. " +
           "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
           "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
           "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. " +
@@ -166,7 +166,7 @@ function createServer(enabled: StoreName[]) {
             .min(1)
             .max(50),
           stores,
-          find: z.boolean().default(true).describe("false only prices the picks"),
+          find: z.boolean().default(true).describe("false offers no candidates"),
         }),
         annotations: read,
         _meta: { "anthropic/maxResultSizeChars": 300_000 },

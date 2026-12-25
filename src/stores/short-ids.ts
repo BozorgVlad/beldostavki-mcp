@@ -19,15 +19,14 @@ export interface Ids {
 export function createShortIds(file = join(homedir(), ".beldostavki-mcp", "gippo-ids.txt")): Ids {
   const known = new Map<string, string>();
   let unsaved: string[] = [];
-  let loaded = false;
 
   const load = () => {
-    loaded = true;
     try {
       for (const line of readFileSync(file, "utf8").split("\n")) {
-        const [id, full] = line.split(" ");
-        // The first one stays: it may be in a conversation already.
-        if (id && full && !known.has(id)) known.set(id, full);
+        const [, id, full] = /^(g\d{1,8}) (\S+)$/.exec(line) ?? [];
+        if (!id || !FULL.test(full!)) continue;
+        // Two processes gave it to two products at the same moment: it means neither of them any more.
+        known.set(id, (known.get(id) ?? full) === full ? full! : "");
       }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.error("Could not read the short ids", e);
@@ -46,8 +45,9 @@ export function createShortIds(file = join(homedir(), ".beldostavki-mcp", "gippo
   };
 
   const short = (full: string) => {
-    if (!loaded) load();
     const id = `g${createHash("sha1").update(full).digest().readUInt32BE() % 100_000_000}`;
+    // Another process may have given it to another product. One look is enough for all products of an answer.
+    if (!known.has(id) && !unsaved.length) load();
     const owner = known.get(id);
     if (owner === undefined) {
       known.set(id, full);
@@ -64,7 +64,7 @@ export function createShortIds(file = join(homedir(), ".beldostavki-mcp", "gippo
       // Another process may have given it out.
       if (!known.has(id)) load();
       // One product must not have two ids, or a cart could not be compared with what was asked.
-      return known.get(id) ?? (FULL.test(id) && short(id) === id ? id : undefined);
+      return known.get(id) || (FULL.test(id) && short(id) === id ? id : undefined);
     },
   };
 }
