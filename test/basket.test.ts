@@ -259,8 +259,10 @@ test("weighed goods get candidates by their main word, and a remembered one as m
   const items = [item("бананы", pick("gippo", "a", "exact", 2))];
   const green = fakeStore({ goods: [bananas("1", 0.8)], byBarcode: {}, found: [product("9", 3, { name: "Хурма", byWeight: true, packKg: 1 }), bananas("1", 0.8), product("2", 6, { name: "Банановые чипсы" }), product("3", 6, { name: "Мини бананы 500 г" })] });
   // Weighed goods have only codes of the store, so nobody asks for them.
-  gippo.shop.barcodes = async () => assert.fail("asked for the codes of weighed goods");
+  const codes = mock.fn(async (ids: string[]) => ids.map(() => ({ value: [] })));
+  gippo.shop.barcodes = codes;
   const first = await compare({ gippo, green }, items);
+  assert.equal(codes.mock.callCount(), 0);
   assert.deepEqual(first.stores.green.notPicked[0].candidates.map((c: any) => c.id), ["1", "2", "3"]);
   const again = await compare({ gippo, green }, items, fakeMemory([{ gippo: "a", green: "1" }]).memory);
   assert.deepEqual(again.stores.green.lines, [{ item: "бананы", id: "1", name: "Бананы", quantity: 3, match: "exact", source: "remembered", sum: 12, approx: true, amount: "2.4 kg" }]);
