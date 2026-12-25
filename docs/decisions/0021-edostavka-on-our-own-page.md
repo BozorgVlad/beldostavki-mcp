@@ -21,5 +21,5 @@ Edostavka uses the same local page. The window opens only when the account has n
 
 - The phone number and the code now go through the server on their way to Edostavka, as for the other two. They are not stored and not shown to the model.
 - The requests come from the server and not from a browser, so a block that stops searches stops the login too.
-- **The sign-in page is not tried on the live site yet.** It is tested against a fake site only. The check that blocked it is now passed as given ([22](0022-pass-the-check-as-given.md)), and that pass was verified live for a guest search.
+- The sign-in page was tried on the live site on 2026-12-26, with a real SMS and an account that has an address: the code was accepted, the new login was saved and the cart was read with it. The site showed no check for programs then, so a sign-in that meets the check ([22](0022-pass-the-check-as-given.md)) is tested against a fake site only.
 - An account without an address still needs Chrome or Edge.

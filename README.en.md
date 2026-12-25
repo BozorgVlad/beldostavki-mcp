@@ -202,11 +202,11 @@ What protects from mistakes:
 
 ### What was checked
 
-Checked on the live sites: search, product cards and reading carts; adding, repeating and removing goods in all three stores; bringing an earlier cart back in Gippo.
+Checked on the live sites: search, product cards and reading carts; adding, repeating and removing goods in all three stores; bringing an earlier cart back in Gippo; signing in to Edostavka by SMS on the server's own page.
 
 Not checked on the live sites:
 
-- the new sign-in page for Edostavka with a real SMS;
+- the sign-in and the cart of Edostavka while the site shows its check for programs;
 - replacing a whole cart (`replace`);
 - bringing an earlier cart back in Edostavka and Green;
 - switching the address.

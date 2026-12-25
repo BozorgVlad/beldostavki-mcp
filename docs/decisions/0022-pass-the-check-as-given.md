@@ -26,8 +26,8 @@ The server completes the handshake by sending back the cookie the page hands out
 ## Consequences
 
 - Guests can search Edostavka again, where it had been blocked since 2026-12-24. This was verified live on 2026-12-25.
-- The check comes and goes. On 2026-12-26 the site did not show it at all: a guest search, and the profile, the cart and a search with a saved login were answered without it.
-- **Passing the check with a saved login, and the sign-in, are not tried on the live site yet.** They are tested against a fake site only. The value they send comes from the handshake of a new visitor, not from their own session. If the site ties the value to the session, the cart, the orders and the sign-in will not work while the check lasts. Searches will go on as a guest.
+- The check comes and goes. On 2026-12-26 the site did not show it at all: a guest search, a sign-in by SMS, and the profile, the cart and a search with a saved login were answered without it.
+- **Passing the check with a saved login or during the sign-in is not tried on the live site yet.** It is tested against a fake site only. The value they send comes from the handshake of a new visitor, not from their own session. If the site ties the value to the session, the cart, the orders and the sign-in will not work while the check lasts. Searches will go on as a guest.
 - The handshake depends on the check staying as it was. If the site begins to verify the calculation, or changes the cookie, the pages will carry no usable value, and the server will block and pause as before. It will not retry forever.
 - The check cookie is short-lived, so about every two minutes of steady use a request meets an expired cookie. The check is passed again and the request repeated, which costs a few extra requests. All of it is paced like the rest.
 - This is still not official access. A store may treat a program that completes its handshake as a bot regardless, and the hour of pause is the fallback. The risk named in [9](0009-do-not-get-around-protection.md) remains: requests with a saved login pass the check too, and the store could close the user's account for it.

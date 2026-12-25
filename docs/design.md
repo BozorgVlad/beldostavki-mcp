@@ -387,12 +387,13 @@ What was found on the live sites or in their own code, beyond the units, deliver
 - Gippo and Green: 15 queries sent at once took about 5 seconds in Gippo and 9 to 11 in Green, without a refusal.
 - Edostavka: the window with the store's site saved a new login. This was before the server had a sign-in page of its own for Edostavka.
 
-**2026-12-26, Edostavka, reads only.** A guest search, and the profile, the cart with delivery slots and a search with a saved login work. The site showed no check, so passing it with a saved login is still not tried.
+**2026-12-26, Edostavka, sign-in and reads.** A guest search, and the profile, the cart with delivery slots and a search with a saved login work. The sign-in page took a real SMS code and saved the new login; the account had an address, so the window with the site did not open. The site showed no check, so passing it with a saved login or during the sign-in is still not tried.
 
 **Not checked live**
 
-- passing Edostavka's check for programs with a saved login;
-- the sign-in page for Edostavka with a real SMS; for Gippo and Green no check through this server is recorded;
+- passing Edostavka's check for programs with a saved login or during the sign-in;
+- the window for the address after the sign-in page of Edostavka;
+- the sign-in pages of Gippo and Green: no check through this server is recorded;
 - `replace` on a real cart, and `restore` in Edostavka and Green;
 - switching the address;
 - amounts above the limit;
