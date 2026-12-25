@@ -1,6 +1,7 @@
 import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
+import { createShortIds, type Ids } from "./short-ids.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, DeliveryAddress, Order, Product, SearchOptions, SearchResult } from "./types.js";
 import { cartLine } from "./view.js";
@@ -87,9 +88,9 @@ const nameOf = (p: RawProduct) => clean(p.title, 200) ?? `Product ${p.id}`;
 const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
 
 /** Never "undefined" as an id. */
-function idOf(p: RawProduct): string {
+function idOf(p: RawProduct, ids: Ids): string {
   if (typeof p.id !== "string") throw new SiteChanged("gippo", "no product id");
-  return p.id;
+  return ids.short(p.id);
 }
 
 /** The site's own unit price. */
@@ -99,7 +100,7 @@ function siteUnitPrice(offer: Proposal | undefined): string | undefined {
   return unit ? `${per.value}/${unit}` : undefined;
 }
 
-function toProduct(p: RawProduct, marketId: number | undefined): Product {
+function toProduct(p: RawProduct, marketId: number | undefined, ids: Ids): Product {
   const offer = p.markets?.find((m) => m.id === marketId)?.proposal ?? undefined;
   const weight = byWeight(p);
   const pack = packKg(p);
@@ -110,7 +111,7 @@ function toProduct(p: RawProduct, marketId: number | undefined): Product {
   // The site allows 100 when it has no limit of its own.
   const max = offer ? Math.floor(round3((offer.ignore_max_qty ? 100 : (offer.max_qty ?? 100)) / (pack ?? 1))) : 0;
   return {
-    id: idOf(p),
+    id: idOf(p, ids),
     name: nameOf(p),
     brand: clean(p.properties?.brandText?.value, 100),
     price,
@@ -157,10 +158,19 @@ function noteFor({ basket, chosen }: Context): string | undefined {
 export class Gippo implements AddressStore {
   #defaultMarket: Promise<RawMarket> | undefined;
 
-  constructor(private readonly api = new SiteApi(GIPPO)) {}
+  constructor(
+    private readonly api = new SiteApi(GIPPO),
+    private readonly ids = createShortIds(),
+  ) {}
 
   isId(id: string) {
-    return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+    return this.ids.full(id) !== undefined;
+  }
+
+  #full(id: string): string {
+    const full = this.ids.full(id);
+    if (!full) throw new ShopError("Gippo has no such product. Take the id from search_products.", 404);
+    return full;
   }
 
   async signedIn(signal?: AbortSignal): Promise<boolean> {
@@ -177,7 +187,7 @@ export class Gippo implements AddressStore {
     const ctx = await this.#context(signal);
     const results = await eachQuery(queries, async (search) => {
       const { total, products } = await this.#find(search, limit, page, ctx, signal);
-      return { total, products: products.map((p) => toProduct(p, ctx.market.id)) };
+      return { total, products: products.map((p) => toProduct(p, ctx.market.id, this.ids)) };
     }, AT_ONCE);
     return { note: noteFor(ctx), sortApplied: sort === "relevance" ? undefined : "relevance", results };
   }
@@ -198,7 +208,7 @@ export class Gippo implements AddressStore {
         const { products } = await this.#find(code, 3, 1, ctx, signal);
         // The search is loose, so only an equal code counts.
         const p = products.find((x) => x.barcode && same.includes(String(x.barcode)));
-        if (p) return toProduct(p, ctx.market.id);
+        if (p) return toProduct(p, ctx.market.id, this.ids);
       }
       return undefined;
     }, AT_ONCE);
@@ -210,7 +220,7 @@ export class Gippo implements AddressStore {
     const property = (code: string, max = 300) => clean(p.properties?.[code]?.value, max);
     const nutrition = { kcal: property("energy"), proteins: property("proteins"), fats: property("fats"), carbohydrates: property("carbohydrates") };
     return {
-      product: toProduct(p, ctx.market.id),
+      product: toProduct(p, ctx.market.id, this.ids),
       details: {
         description: clean(p.description),
         nutritionPer100g: Object.values(nutrition).some(Boolean) ? nutrition : undefined,
@@ -226,11 +236,11 @@ export class Gippo implements AddressStore {
   /** The site has no list by ids, so this is one request for each. */
   async products(ids: string[], signal?: AbortSignal) {
     const ctx = await this.#context(signal);
-    return { products: await each(ids, async (id) => toProduct(await this.#card(id, ctx, signal), ctx.market.id), AT_ONCE), note: noteFor(ctx) };
+    return { products: await each(ids, async (id) => toProduct(await this.#card(id, ctx, signal), ctx.market.id, this.ids), AT_ONCE), note: noteFor(ctx) };
   }
 
   async #card(id: string, { market }: Context, signal?: AbortSignal): Promise<RawProduct> {
-    const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${id}`, { query: { market_id: market.id }, guest: true, signal }));
+    const p = await found("gippo", this.api.call<RawProduct>("GET", `guest/shop/products/${this.#full(id)}`, { query: { market_id: market.id }, guest: true, signal }));
     if (typeof p?.title !== "string") throw new SiteChanged("gippo", "no title");
     return p;
   }
@@ -249,7 +259,7 @@ export class Gippo implements AddressStore {
         goodsTotal: o.basket?.products_total,
         products: list("gippo", o.basket?.products, "basket.products")
           .filter((p) => !p.is_package)
-          .map((p) => ({ id: idOf(p), name: nameOf(p), quantity: byWeight(p) ? wholePacks(packs(p)) : packs(p) })),
+          .map((p) => ({ id: idOf(p, this.ids), name: nameOf(p), quantity: byWeight(p) ? wholePacks(packs(p)) : packs(p) })),
       };
     });
   }
@@ -257,8 +267,8 @@ export class Gippo implements AddressStore {
   async cart(signal?: AbortSignal): Promise<Cart> {
     const { data, current_free_delivery_min_total: freeFrom } = await this.#basket(signal);
     const products = list("gippo", data.products, "data.products").map((p) => ({ ...p, qty: number("gippo", p.basket?.qty, "basket.qty") }));
-    const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id), packs(p), p.basket?.total_price);
-    const bags = products.filter((p) => p.is_package).map((p) => ({ id: idOf(p), name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
+    const line = (p: RawProduct) => cartLine(toProduct(p, data.market?.id, this.ids), packs(p), p.basket?.total_price);
+    const bags = products.filter((p) => p.is_package).map((p) => ({ id: idOf(p, this.ids), name: nameOf(p), quantity: p.qty, sum: p.basket?.total_price }));
     return {
       items: products.filter((p) => !p.is_package).map(line),
       unavailable: data.unavailable_products?.length ? data.unavailable_products.map((p) => ({ ...line(p), available: false })) : undefined,
@@ -275,20 +285,21 @@ export class Gippo implements AddressStore {
 
   async put(amounts: Amount[], before: Cart, signal?: AbortSignal) {
     return each(amounts, async (a) => {
+      const id = this.#full(a.id);
       // As on the site: a new product is added first, then gets its amount, unless the answer shows that it has it already.
       if (!before.items.some((i) => i.id === a.id)) {
-        const r = await this.api.call<{ data?: RawBasket }>("POST", "shop/basket/products", { body: { id: a.id }, signal });
+        const r = await this.api.call<{ data?: RawBasket }>("POST", "shop/basket/products", { body: { id }, signal });
         const products = r?.data?.products;
-        if (Array.isArray(products) && products.some((p) => p?.id === a.id && p.basket?.qty === siteAmount(a))) return;
+        if (Array.isArray(products) && products.some((p) => p?.id === id && p.basket?.qty === siteAmount(a))) return;
       }
-      await this.api.call("POST", `shop/basket/products/${a.id}`, { body: { qty: siteAmount(a) }, signal });
+      await this.api.call("POST", `shop/basket/products/${id}`, { body: { qty: siteAmount(a) }, signal });
     });
   }
 
   async remove(ids: string[], before: Cart, signal?: AbortSignal) {
     return each(ids, async (id) => {
-      if (before.items.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/products/${id}`, { signal });
-      if (before.unavailable?.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/unavailable-products/${id}`, { signal });
+      if (before.items.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/products/${this.#full(id)}`, { signal });
+      if (before.unavailable?.some((i) => i.id === id)) await this.api.call("DELETE", `shop/basket/unavailable-products/${this.#full(id)}`, { signal });
     });
   }
 

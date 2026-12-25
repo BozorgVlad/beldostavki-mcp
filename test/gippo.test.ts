@@ -18,6 +18,9 @@ const product = (id: string, offer: object | null = {}, extra: object = {}) => (
   ...extra,
 });
 
+/** The goods of these tests have ids that are short already. */
+const sameIds = { short: (id: string) => id, full: (id: string) => id };
+
 /** The public endpoints answer as the live site did on 2026-12-24; the signed-in ones follow the site's own code. */
 interface Options {
   signedIn?: boolean;
@@ -99,7 +102,7 @@ function fakeSite({ signedIn = true, market = true, address = true, cart = { a: 
     return json({ message: "No query results for model" }, 404);
   }) as unknown as typeof fetch;
 
-  const shop = new Gippo(new SiteApi(GIPPO, () => (signedIn ? "good" : undefined), fetchFn));
+  const shop = new Gippo(new SiteApi(GIPPO, () => (signedIn ? "good" : undefined), fetchFn), sameIds);
   return { shop, seen, cart, setAside, writes: () => seen.filter((s) => !s.request.startsWith("GET")).map((s) => s.request) };
 }
 

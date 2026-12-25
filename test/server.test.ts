@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,7 +10,7 @@ import { parseStores } from "../src/stores-flag.js";
 const entry = join(import.meta.dirname, "../src/index.js");
 
 /** Runs the real server with an empty home folder, so no saved login is used. No test here may send a request. */
-async function withServer(args: string[], work: (request: (method: string, params: object) => Promise<any>) => Promise<void>) {
+async function withServer(args: string[], work: (request: (method: string, params: object) => Promise<any>, home: string) => Promise<void>) {
   const home = mkdtempSync(join(tmpdir(), "beldostavki-test-"));
   const server = spawn(process.execPath, [entry, ...args], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve) => server.once("exit", resolve));
@@ -24,7 +24,7 @@ async function withServer(args: string[], work: (request: (method: string, param
     };
     await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     send({ method: "notifications/initialized" });
-    await work(request);
+    await work(request, home);
     server.stdin.end();
     assert.equal(await exited, 0);
   } finally {
@@ -44,7 +44,7 @@ test("--stores limits the stores and refuses unknown names", () => {
 });
 
 test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =>
-  withServer([], async (request) => {
+  withServer([], async (request, home) => {
     const { tools } = await request("tools/list", {});
     assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products", "set_delivery_address", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
@@ -64,7 +64,9 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
 
     // Nobody is signed in here, so nothing can be written.
     const update = async (items: object[]) => request("tools/call", { name: "update_cart", arguments: { store: "gippo", items } });
-    const refused = await update([{ id: "994675c5-ee2e-48f8-9678-be6f27d280f8", quantity: 1 }]);
+    mkdirSync(join(home, ".beldostavki-mcp"), { recursive: true });
+    writeFileSync(join(home, ".beldostavki-mcp", "gippo-ids.txt"), "g12 994675c5-ee2e-48f8-9678-be6f27d280f8\n");
+    const refused = await update([{ id: "g12", quantity: 1 }]);
     assert.deepEqual([refused.isError, JSON.parse(refused.content[0].text).status], [true, "login_required"]);
     assert.match((await update([{ id: "149747", quantity: 1 }])).content[0].text, /not an id of gippo/);
 
