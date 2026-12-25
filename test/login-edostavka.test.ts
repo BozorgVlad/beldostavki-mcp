@@ -8,7 +8,7 @@ import { browserPaths, openBrowser } from "../src/login/browser.js";
 import { Blocked, Unreachable, WindowClosed } from "../src/errors.js";
 import type { AccountState } from "../src/stores/edostavka.js";
 import { LoginAttempt } from "../src/login/attempt.js";
-import { waitUntilReady } from "../src/login/edostavka.js";
+import { loginEdostavka, waitUntilReady } from "../src/login/edostavka.js";
 
 // LoginAttempt never keeps the process alive by itself; here nothing else does.
 const keepAlive = setInterval(() => {}, 1_000);
@@ -163,6 +163,33 @@ test("a window closed before the login saves nothing", async () => {
   const { done, saved } = fakeWindow(["signed_out"]);
   await assert.rejects(done, /nobody signed in/);
   assert.deepEqual(saved, []);
+});
+
+/** What a login opens, when the account has or lacks an address before and after the page. */
+async function steps(lacksAddress: (string | undefined)[], { switching = false, end = undefined as "window" | undefined } = {}) {
+  const done: string[] = [];
+  let url: string | undefined;
+  await loginEdostavka(new AbortController().signal, switching, (u) => (url = u), {
+    pause: () => 0,
+    tokenWithoutAddress: async () => lacksAddress.shift(),
+    askPage: async (_, onUrl) => { onUrl("http://page"); done.push("page"); return end; },
+    openWindow: async (_, token) => void done.push(`window ${token ?? "signed out"}, page ${url ?? "closed"}`),
+  });
+  return done;
+}
+
+test("Edostavka: the window opens only for an address, or when the user asks for it", async () => {
+  assert.deepEqual(await steps([undefined, undefined]), ["page"]);
+  assert.deepEqual(await steps([undefined, "new"]), ["page", "window new, page closed"]);
+  assert.deepEqual(await steps(["old"]), ["window old, page closed"]);
+  // Another account is wanted, so the old one is not asked about.
+  assert.deepEqual(await steps(["new"], { switching: true }), ["page", "window new, page closed"]);
+  assert.deepEqual(await steps([undefined], { end: "window" }), ["page", "window signed out, page closed"]);
+});
+
+test("Edostavka: nothing opens during the pause", async () => {
+  const never = async () => assert.fail();
+  await assert.rejects(loginEdostavka(new AbortController().signal, false, () => {}, { pause: () => Date.now() + 1_000, tokenWithoutAddress: never, askPage: never, openWindow: never }), Blocked);
 });
 
 test("Chrome is looked for before Edge on every system", () => {

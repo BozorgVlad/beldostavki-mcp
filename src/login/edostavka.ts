@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { EDOSTAVKA_SITE as SITE, EdostavkaApi } from "../stores/edostavka-api.js";
 import { openBrowser } from "./browser.js";
+import { edostavkaSms, smsLogin } from "./sms.js";
 import { Edostavka, type AccountState } from "../stores/edostavka.js";
 import { Blocked, ifSignedIn, ShopError, WindowClosed } from "../errors.js";
 import { readPause } from "../stores/edostavka-pause.js";
@@ -108,14 +109,33 @@ export async function waitUntilReady(
 }
 
 /**
+ * The user signs in on our own page, as for the other stores. The site's window follows only when
+ * the account has no address, or when the user would rather sign in there.
+ * The saved login stays in use until another one works.
+ */
+export async function loginEdostavka(
+  signal: AbortSignal,
+  switching: boolean,
+  onUrl: (url: string | undefined) => void,
+  steps = { pause: readPause, tokenWithoutAddress, askPage: (stop: AbortSignal, show: (url: string) => void) => smsLogin(edostavkaSms(), stop, show), openWindow },
+): Promise<void> {
+  const pausedUntil = steps.pause();
+  if (pausedUntil > Date.now()) throw new Blocked("edostavka", pausedUntil);
+  let known = switching ? undefined : await ifSignedIn(steps.tokenWithoutAddress());
+  if (!known) {
+    const end = await steps.askPage(signal, onUrl);
+    // The page is gone, so nobody should be sent there.
+    onUrl(undefined);
+    if (end !== "window" && !(known = await steps.tokenWithoutAddress())) return;
+  }
+  await steps.openWindow(signal, known);
+}
+
+/**
  * The user signs in and sets the address by hand in a separate, temporary
  * browser profile; only the apiToken cookie is kept. The token is never printed.
  */
-export async function loginEdostavka(signal: AbortSignal, switching = false): Promise<void> {
-  const pausedUntil = readPause();
-  if (pausedUntil > Date.now()) throw new Blocked("edostavka", pausedUntil);
-  // The saved login stays in use until another one works.
-  const known = switching ? undefined : await ifSignedIn(tokenWithoutAddress());
+async function openWindow(signal: AbortSignal, known: string | undefined): Promise<void> {
   mkdirSync(sessions.edostavka.dir, { recursive: true, mode: 0o700 });
   removeOldProfiles();
   const profile = mkdtempSync(join(sessions.edostavka.dir, PROFILE_PREFIX));

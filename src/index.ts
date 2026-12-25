@@ -14,7 +14,7 @@ import type { StoreName } from "./stores/types.js";
 const stopping = new AbortController();
 const shops = { edostavka: new Edostavka(), gippo: new Gippo(), green: new Green() };
 const attempts: Record<StoreName, LoginAttempt> = {
-  edostavka: new LoginAttempt((_, switching) => loginEdostavka(stopping.signal, switching)),
+  edostavka: new LoginAttempt((onUrl, switching) => loginEdostavka(stopping.signal, switching, onUrl)),
   gippo: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.gippo, stopping.signal, onUrl)),
   green: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.green, stopping.signal, onUrl)),
 };

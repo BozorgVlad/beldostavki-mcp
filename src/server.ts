@@ -272,7 +272,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       description:
         "Opens a browser window where the user signs in to one store. Call it when another tool answers login_required, and tell the user first. " +
         "The user types the phone number and code there: never ask for them in the chat. " +
-        when("edostavka", "In edostavka the user also sets the delivery address in that window. ") +
+        when("edostavka", "In edostavka a window for the address follows if there is none. ") +
         "On status waiting, give the user the url if there is one and call again. On signed_in, repeat the first action.",
       inputSchema: z.object({ store, switchAccount: z.boolean().default(false).describe("Only for another account than the saved one") }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

@@ -34,15 +34,15 @@ button:hover{filter:brightness(1.08)}button:disabled{background:#e8e8e8;color:#9
 #code,#ok{display:none}#ok{text-align:center}#ok h1{margin:16px 0 8px}#ok p{margin:0;color:#5b5b5b}
 </style>
 <div class="card">
-<div class="brand">${site.title} <span>доставка</span></div>
+<div class="brand">${site.title}${site.store === "edostavka" ? "" : " <span>доставка</span>"}</div>
 <form id="phone"><h1>Войти в профиль</h1>
 <label for="p">Мобильный телефон</label><input id="p" name="v" type="tel" value="+375 " autocomplete="tel" placeholder="+375 00 000 00 00" required autofocus>
 ${site.termsUrl ? `<label class="terms"><input id="t" type="checkbox" required><span>Принимаю <a href="${site.termsUrl}" target="_blank" rel="noreferrer">условия пользовательского соглашения</a> ${site.title} и согласен на обработку персональных данных</span></label>` : ""}
-<button disabled>Получить SMS с кодом</button></form>
+<button disabled>Получить SMS с кодом</button>${site.window ? `<button type="button" class="link" id="window">Войти на сайте ${site.title} в отдельном окне</button>` : ""}</form>
 <form id="code"><h1>Введите код</h1>
 <label for="c">Код из SMS на номер <b id="to"></b></label><input id="c" name="v" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>
 <button disabled>Войти</button><button type="button" class="link" id="back">Изменить номер</button></form>
-<div id="ok"><svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="${site.color}"/><path d="M19 33l9 9 17-19" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>Вход выполнен</h1><p>Можно закрыть вкладку и вернуться к ассистенту.</p></div>
+<div id="ok"><svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="${site.color}"/><path d="M19 33l9 9 17-19" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>Вход выполнен</h1><p>Можно закрыть вкладку и вернуться к ассистенту.${site.after ? ` ${site.after}` : ""}</p></div>
 <p id="msg"></p>
 <p class="note">Неофициальный вход. Номер и код уходят только на ${site.host}, ассистент их не видит.</p>
 </div>
@@ -62,6 +62,12 @@ const ready = () => { $("phone").querySelector("button").disabled = !($("t")?.ch
 if ($("t")) $("t").onchange = ready;
 $("c").oninput = (e) => { e.target.value = digits(e.target.value); $("code").querySelector("button").disabled = e.target.value.length < 3; };
 $("back").onclick = () => { show("phone"); say(""); $("p").focus(); };
+if ($("window")) $("window").onclick = async () => {
+  try {
+    await fetch(location.pathname + "/window", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    show(""); say("Открываю окно магазина. Эту вкладку можно закрыть.");
+  } catch { say("Сервер входа не отвечает. Попроси ассистента начать вход заново.", true); }
+};
 for (const form of [$("phone"), $("code")]) form.onsubmit = async (e) => {
   e.preventDefault();
   const button = form.querySelector("button");

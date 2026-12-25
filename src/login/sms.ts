@@ -4,13 +4,15 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ShopError } from "../errors.js";
+import { Blocked, ShopError } from "../errors.js";
 import { saveLogin } from "../lock.js";
+import { Edostavka } from "../stores/edostavka.js";
+import { EdostavkaApi } from "../stores/edostavka-api.js";
 import { GIPPO, Gippo } from "../stores/gippo.js";
 import { GREEN, Green } from "../stores/green.js";
 import { clean } from "../stores/shared.js";
 import { REQUEST_MS, type Site, SiteApi, textOf, USER_AGENT } from "../stores/site-api.js";
-import { LABEL } from "../stores/types.js";
+import { LABEL, type StoreName } from "../stores/types.js";
 import { page, phoneDigits } from "./sms-page.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
@@ -53,13 +55,17 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
 }
 
 export interface SmsSite {
-  store: "gippo" | "green";
+  store: StoreName;
   /** Shown on the page. */
   title: string;
   color: string;
   host: string;
   /** The site asks for this consent, and only the user can give it. */
   termsUrl?: string;
+  /** The page offers to sign in on the store's own site, in a window. */
+  window?: true;
+  /** Shown after the login. */
+  after?: string;
   /** The number in the form the site expects. */
   phone(input: string): string | undefined;
   sendCode(phone: string): Promise<void>;
@@ -91,6 +97,31 @@ export const SMS_SITES: Record<"gippo" | "green", SmsSite> = {
   },
 };
 
+/** One login to Edostavka: it remembers the visitor's session between the number and the code. */
+export function edostavkaSms(apiFor = (token: () => string | undefined) => new EdostavkaApi(token)): SmsSite {
+  let session: string | undefined;
+  let login: string | undefined;
+  const api = apiFor(() => login);
+  const step = async (path: string, body?: object) => {
+    try {
+      return await api.signIn(path, body, session);
+    } catch (e) {
+      if (e instanceof Blocked || !(e instanceof ShopError)) throw e;
+      throw new PageError(e.siteMessage ? `Сообщение сайта: ${e.siteMessage}` : e.http ? `Сайт не принял запрос: HTTP ${e.http}.` : "Магазин не отвечает. Попробуй ещё раз через минуту.", e.http);
+    }
+  };
+  return {
+    store: "edostavka", title: "Едоставка", color: "#04ae6e", host: "edostavka.by", window: true,
+    after: "Если в аккаунте нет адреса доставки, сейчас откроется окно Едоставки: укажи его там.",
+    phone: (input) => (mobile(input) ? phoneDigits(input) : undefined),
+    sendCode: async (phone) => void (session = await step("sms-send", { phone })),
+    async confirm(_, code) {
+      login = await step(`sms-verification/${code}`);
+      return (await new Edostavka(api).accountState()) === "signed_out" ? "" : login;
+    },
+  };
+}
+
 /** When each store last sent an SMS. Kept outside a login, so a new page does not reset it. */
 const lastSms = new Map<string, number>();
 export const resetCooldown = () => lastSms.clear();
@@ -114,6 +145,7 @@ function openInBrowser(url: string) {
  * the number and SMS code there, this process passes them to the site and
  * keeps only the login. The model never sees the number, the code or the login.
  * `onUrl` gets the page address, to show it if no browser opened.
+ * "window" means that the user would rather sign in on the site itself.
  */
 export async function smsLogin(
   site: SmsSite,
@@ -121,15 +153,15 @@ export async function smsLogin(
   onUrl: (url: string) => void = () => {},
   open = openInBrowser,
   save: (session: string, wanted: () => boolean) => unknown = (session, wanted) => saveLogin(site.store, session, wanted),
-): Promise<void> {
+): Promise<"window" | undefined> {
   const secret = randomBytes(16).toString("hex");
   let phone: string | undefined;
   let codesLeft = 5;
   let checking = 0;
   let ended = false;
   let smsLeft = 5;
-  let done = (_failure?: ShopError) => {};
-  const finished = new Promise<ShopError | undefined>((resolve) => (done = resolve));
+  let done = (_end?: ShopError | "window") => {};
+  const finished = new Promise<ShopError | "window" | undefined>((resolve) => (done = resolve));
 
   const server = createServer(async (req, res) => {
     const send = (status: number, body: string, type = "application/json") => {
@@ -160,6 +192,10 @@ export async function smsLogin(
         phone = p;
         return send(200, "{}");
       }
+      if (site.window && req.url === `/${secret}/window`) {
+        send(200, "{}");
+        return done("window");
+      }
       if (req.url === `/${secret}/code`) {
         if (!phone) throw new PageError("Сначала получи код.");
         if (!/^\d{3,8}$/.test(v)) throw new PageError("Введи цифры кода из SMS.");
@@ -178,11 +214,15 @@ export async function smsLogin(
       send(404, "{}");
     } catch (e) {
       if (!(e instanceof ShopError)) console.error(e);
+      // Only Edostavka says until when: nothing will work before that, so the agent has to know.
+      const paused = e instanceof Blocked && e.until ? e : undefined;
       const error =
         e instanceof PageError ? e.message
+        : paused ? `${site.title} сейчас не принимает запросы от ассистента. Попробуй снова через час.`
         : e instanceof ShopError ? "Код принят, но проверить вход не удалось. Попробуй позже с новым кодом."
         : "Внутренняя ошибка, подробности в логе сервера.";
       send(200, JSON.stringify({ error }));
+      if (paused) done(paused);
     } finally {
       // Ends this login, so that the next call opens a fresh page instead of rejoining a locked one.
       // Other codes may still be checked: one of them can be right.
@@ -196,9 +236,10 @@ export async function smsLogin(
     onUrl(url);
     open(url);
     const timeout = sleep(LOGIN_TIMEOUT_MS, "timeout" as const, { signal, ref: false });
-    const failure = await Promise.race([finished, timeout]);
-    if (failure === "timeout") throw new ShopError(`Nobody signed in to ${LABEL[site.store]} in 10 minutes. Call login again: a new page will open.`);
-    if (failure) throw failure;
+    const end = await Promise.race([finished, timeout]);
+    if (end === "timeout") throw new ShopError(`Nobody signed in to ${LABEL[site.store]} in 10 minutes. Call login again: a new page will open.`);
+    if (end instanceof ShopError) throw end;
+    return end;
   } finally {
     ended = true;
     server.closeAllConnections();

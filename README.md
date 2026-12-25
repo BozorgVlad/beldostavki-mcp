@@ -61,7 +61,7 @@ Only `update_cart`, `set_delivery_address` and `login` change anything in a stor
 
 ## Signing in
 
-Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is in an unusual place, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
+Search works without a login. For carts and orders the agent calls `login`, and a page opens in your browser. Your account in Edostavka also needs a delivery address: if it has none, a window with the store's site opens after the page, and you set it there. The page has a link to that window too, for signing in with a password or when the page does not work. The window needs Chrome or Edge; if it is in an unusual place, set its path in `CHROME_PATH`. Your phone number and SMS code go to the store only; the agent never sees them.
 
 Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside. To use another account, ask the agent to switch it: signing in on the site in your own browser changes nothing here.
 
@@ -85,7 +85,7 @@ Your rules and approved substitutes are in `~/.beldostavki-mcp/preferences.json`
 
 - **Green** opens the cart from the header of any page. It also keeps a copy of the cart in your browser. If that copy is not empty, opening the site replaces the cart the agent filled. Open the site in a private window and sign in there, or empty the cart on the site first. If it has already happened, empty the cart on the site, ask the agent to bring the filled one back, and reload the page.
 - **Gippo** resets the payment method when the address changes. You pick it at checkout anyway.
-- **Edostavka** asks for a delivery address first. You set it in the window that `login` opens.
+- **Edostavka** asks for a delivery address first. If the account has none, `login` opens a window where you set it.
 
 Only one change of a store runs at a time, also when Claude, Pi and T3 each run their own copy of this server. That works on Windows. On other systems two copies can overwrite each other's changes in Green. Your own browser and phone are never locked out.
 

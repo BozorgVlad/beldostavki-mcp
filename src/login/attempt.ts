@@ -14,7 +14,7 @@ export class LoginAttempt {
   url: string | undefined;
 
   constructor(
-    private readonly run: (onUrl: (url: string) => void, switching: boolean) => Promise<void>,
+    private readonly run: (onUrl: (url: string | undefined) => void, switching: boolean) => Promise<"window" | undefined | void>,
     // Some clients give up on a tool call after 60 seconds.
     private readonly waitMs = 30_000,
     private readonly newsMs = NEWS_MS,

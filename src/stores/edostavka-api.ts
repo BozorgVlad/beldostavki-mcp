@@ -76,6 +76,17 @@ export class EdostavkaApi {
     return run as Promise<T>;
   }
 
+  /**
+   * One step of signing in, in a visitor's session of its own: a new one, or the one given.
+   * The site ties the code to that session, and either signs it in or gives another one.
+   */
+  async signIn(path: string, body?: unknown, session?: string): Promise<string> {
+    const token = session ?? (await this.#newGuestToken(undefined));
+    const answer = await this.#ask(token, "POST", path, body, undefined);
+    if (!answer.ok || answer.text) dataOf("edostavka", answer, messageOf);
+    return tokenIn(answer.cookies) ?? token;
+  }
+
   async #send(method: string, path: string, { body, guest, cache, signal }: CallOptions): Promise<unknown> {
     if (signal?.aborted) throw new NotAttempted();
     const own = this.#ownToken(guest);
@@ -90,12 +101,7 @@ export class EdostavkaApi {
   }
 
   async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
-    const request = (token: string, mayBeExpired = false) =>
-      this.#fetch(`${EDOSTAVKA_SITE}/api/v2?path=${encodeURIComponent(path)}`, {
-        method,
-        headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `apiToken=${token}` },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }, signal, mayBeExpired);
+    const request = (token: string, mayBeExpired = false) => this.#ask(token, method, path, body, signal, mayBeExpired);
 
     // An old session, own or guest, may be refused with an HTML page too, so its refusal does not prove a block.
     const skip = guest && own === this.#refused?.token && Date.now() < (this.#refused?.until ?? 0);
@@ -119,7 +125,15 @@ export class EdostavkaApi {
       if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
       throw new LoginRequired("edostavka");
     }
-    return dataOf("edostavka", answer, (data) => Array.isArray(data) && data.map((x) => x?.message).filter(Boolean).join("; "));
+    return dataOf("edostavka", answer, messageOf);
+  }
+
+  #ask(token: string, method: string, path: string, body: unknown, signal: AbortSignal | undefined, mayBeExpired = false) {
+    return this.#fetch(`${EDOSTAVKA_SITE}/api/v2?path=${encodeURIComponent(path)}`, {
+      method,
+      headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `apiToken=${token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }, signal, mayBeExpired);
   }
 
   #ownToken(guest: boolean | undefined) {
@@ -134,7 +148,7 @@ export class EdostavkaApi {
   /** The same anonymous session any visitor gets from the home page. */
   async #newGuestToken(signal: AbortSignal | undefined): Promise<string> {
     const { cookies, status } = await this.#fetch(EDOSTAVKA_SITE, undefined, signal);
-    const token = cookies.find((c) => c.startsWith("apiToken="))?.slice("apiToken=".length).split(";")[0];
+    const token = tokenIn(cookies);
     // Every visitor gets a session here, unless the site shows a check or a refusal instead.
     if (!token && status < 500) throw this.#block();
     if (!token) throw new Unreachable("edostavka");
@@ -176,6 +190,8 @@ export class EdostavkaApi {
   }
 }
 
+const tokenIn = (cookies: string[]) => cookies.find((c) => c.startsWith("apiToken="))?.slice("apiToken=".length).split(";")[0] || undefined;
+const messageOf = (data: any) => Array.isArray(data) && data.map((x) => x?.message).filter(Boolean).join("; ");
 const rejected = ({ status }: Answer) => status === 401 || status === 403;
 const isPage = ({ text }: Answer) => text.trimStart().startsWith("<");
 /** A page instead of data is the site's check for programs. */

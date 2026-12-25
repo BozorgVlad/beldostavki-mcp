@@ -40,7 +40,7 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 - Gippo's ids have 36 characters, so the model gets a short one, `g` and up to 8 digits, always the same for a product. `~/.beldostavki-mcp/gippo-ids.txt` leads back to the long one. An id that is not there is refused, and the agent searches again. If two products would get the same short id, the second keeps its long one.
 - `login` with `switchAccount` opens the window although a login is saved. If what ended is a login from before the call, the answer says so. The old login stays until the new one works. Without it, the answer says that no window was opened.
 - Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
-- The Edostavka address is entered by the user in the login window, as now.
+- Edostavka has the same local sign-in page as Gippo and Green. The code belongs to the visitor's session that asked for it (`POST sms-send` with `phone`, then `POST sms-verification/<code>`), and the site either signs that session in or gives another one. The site's own window opens only when the account has no address, or when the user picks it on the page. A block during the login ends it and starts the usual pause.
 
 ### Connecting a single store
 
@@ -344,7 +344,7 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/remembered.ts` | remembered pairs and their file |
 | `src/preferences.ts` | rules of the user and approved substitutes |
 | `src/snapshots.ts` | carts before and after the last changes |
-| `src/login/` | login page for Gippo and Green, browser window for Edostavka |
+| `src/login/` | login page of every store, browser window for the Edostavka address |
 | `src/session.ts` | saved logins |
 | `src/lock.ts` | lock between processes |
 | `src/time.ts` | time limits |

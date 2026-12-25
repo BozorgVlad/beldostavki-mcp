@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { ShopError, Unreachable } from "../src/errors.js";
-import { openerFor, resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
-import { phoneDigits } from "../src/login/sms-page.js";
+import { Blocked, ShopError, Unreachable } from "../src/errors.js";
+import { edostavkaSms, openerFor, resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+import { page, phoneDigits } from "../src/login/sms-page.js";
+import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 
 // The login timer never keeps the process alive by itself; here nothing else does.
 const keepAlive = setInterval(() => {}, 1_000);
@@ -143,7 +144,7 @@ async function withPage(site: SmsSite, work: (post: (path: string, body: object)
   const stop = new AbortController();
   let url = "";
   const saved: string[] = [];
-  const running = smsLogin(site, stop.signal, (u) => (url = u), () => {}, (s) => saved.push(s)).then(() => "done", (e: Error) => e.message);
+  const running = smsLogin(site, stop.signal, (u) => (url = u), () => {}, (s) => saved.push(s)).then((end) => end ?? "done", (e: Error) => e.message);
   while (!url) await new Promise((r) => setTimeout(r, 5));
   const post = async (path: string, body: object) =>
     (await fetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -249,4 +250,66 @@ test("Green: a full login saves the cookie, and a page instead of data is not a 
   } finally {
     globalThis.fetch = real;
   }
+});
+
+/** Edostavka as its own sign-in page uses it: the code belongs to the visitor's session that asked for it. */
+function fakeEdostavka({ fresh = false, blocked = false } = {}) {
+  const seen: { path: string; cookie: string; body: unknown }[] = [];
+  let guests = 0;
+  let member = "";
+  const pause = { until: 0 };
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).searchParams.get("path");
+    if (!path) return new Response("", { headers: { "set-cookie": `apiToken=guest${++guests}; Path=/; HttpOnly` } });
+    const cookie = (init.headers as Record<string, string>).Cookie!;
+    seen.push({ path, cookie, body: init.body && JSON.parse(init.body as string) });
+    if (blocked) return new Response("<html>check</html>", { status: 403 });
+    if (path === "sms-send") return new Response(null, { status: 204 });
+    if (path === "sms-verification/1234") {
+      member = fresh ? "apiToken=member" : cookie;
+      return new Response("{}", { headers: fresh ? { "set-cookie": "apiToken=member; Path=/; HttpOnly" } : {} });
+    }
+    if (path.startsWith("sms-verification/")) return new Response(JSON.stringify([{ message: "WRONG" }]), { status: 400 });
+    assert.equal(path, "user/short-profile");
+    return new Response(JSON.stringify(cookie === member ? { dateRegistration: 1, currentRecipient: null } : {}));
+  }) as unknown as typeof fetch;
+  const apiFor = (token: () => string | undefined) => new EdostavkaApi(token, fetchFn, { pause: { read: () => pause.until, save: (until) => void (pause.until = until) }, intervalMs: 0 });
+  return { site: edostavkaSms(apiFor), seen, pause };
+}
+
+for (const fresh of [false, true])
+  test(`Edostavka: the code is checked in the session that asked for it, and ${fresh ? "the new" : "that"} session is saved`, { timeout: 10_000 }, async () => {
+    resetCooldown();
+    const { site, seen } = fakeEdostavka({ fresh });
+    const { result, saved } = await withPage(site, async (post) => {
+      assert.deepEqual(await post("/phone", { v: "+375 29 123 45 67" }), {});
+      assert.match((await post("/code", { v: "9999" })).error, /WRONG/);
+      assert.deepEqual(await post("/code", { v: "1234" }), {});
+    });
+    assert.deepEqual([result, saved], ["done", [fresh ? "member" : "guest1"]]);
+    assert.deepEqual(seen.slice(0, 3), [
+      { path: "sms-send", cookie: "apiToken=guest1", body: { phone: "375291234567" } },
+      { path: "sms-verification/9999", cookie: "apiToken=guest1", body: undefined },
+      { path: "sms-verification/1234", cookie: "apiToken=guest1", body: undefined },
+    ]);
+  });
+
+test("Edostavka: a block ends the login and starts the pause", { timeout: 10_000 }, async () => {
+  resetCooldown();
+  const { site, seen, pause } = fakeEdostavka({ blocked: true });
+  const { result, saved } = await withPage(site, async (post) => {
+    const { error } = await post("/phone", { v: "+375291234567" });
+    assert.match(error, /не принимает запросы/);
+    assert.doesNotMatch(error, /[a-z]{3}/i);
+  });
+  assert.equal(result, new Blocked("edostavka", pause.until).message);
+  assert.deepEqual([saved, seen.length, pause.until > Date.now()], [[], 1, true]);
+});
+
+test("only the page of Edostavka offers the store's own window", { timeout: 10_000 }, async () => {
+  const { site, seen } = fakeEdostavka();
+  const { result, saved } = await withPage(site, async (post) => assert.deepEqual(await post("/window", {}), {}));
+  assert.deepEqual([result, saved, seen], ["window", [], []]);
+  assert.match(page(site), /id="window"/);
+  assert.doesNotMatch(page(SMS_SITES.green), /id="window"/);
 });
