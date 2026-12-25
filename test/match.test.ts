@@ -17,16 +17,15 @@ test("candidates share the brand in any alphabet, the size and the percentage", 
   assert.ok(!isCandidate(wanted, product("Майонез 50.5% 770 мл", "Maheev")));
 });
 
-test("no candidate of another brand, out of stock or sold by weight; an unknown size is for the agent to check", () => {
+test("no candidate of another brand or out of stock; an unknown size is for the agent to check", () => {
   const wanted = product("Рис Prosto, 8х62.5 г", "Prosto");
   assert.ok(isCandidate(wanted, product("Рис 500 г", "PROSTO")));
   assert.ok(!isCandidate(wanted, product("Рис 500 г")));
   assert.ok(isCandidate(wanted, product("Рис", "Prosto")));
   assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { available: false })));
-  assert.ok(!isCandidate(wanted, product("Рис 500 г", "Prosto", { byWeight: true })));
 });
 
-test("weighed goods are found by their main word, also in bags, and never for goods in packs", () => {
+test("weighed goods are found by their main word, also in bags", () => {
   const onion = product("Лук репчатый", undefined, { byWeight: true });
   assert.ok(isCandidate(onion, product("Лук белый 1 кг")));
   assert.ok(isCandidate(onion, product("Свежий лук", undefined, { byWeight: true })));
@@ -87,4 +86,14 @@ test("the candidate with the same variety comes first", () => {
 test("unknown sizes do not contradict, different ones do", () => {
   assert.ok(mayBeSame(product("Яйца куриные С1"), product("Яйца 10 шт")));
   assert.ok(!mayBeSame(product("Молоко 0.9 л"), product("Молоко 1 л")));
+});
+
+test("goods by weight are offered for a piece only when the brand matches, after the pieces", () => {
+  const wanted = product("Сулугуни Sveza, 200 г", "Sveza");
+  const [piece, weighed] = [product("Сулугуни", "Sveza"), product("Сулугуни", "Sveza", { byWeight: true })];
+  assert.ok(isCandidate(wanted, weighed));
+  assert.ok(isCandidate(wanted, product("Сулугуни Sveza вес", undefined, { byWeight: true })));
+  assert.ok(!isCandidate(wanted, product("Сулугуни", "Савушкин", { byWeight: true })));
+  assert.ok(!isCandidate(product("Сулугуни, 200 г"), weighed));
+  assert.deepEqual(closest(wanted, [weighed, piece]), [piece, weighed]);
 });

@@ -142,12 +142,13 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       {
         title: "Compare a shopping list",
         description:
-          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough, with ids of one store: the server looks for it in the others. " +
-          "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, with amounts that are alike, and call again with find false. " +
+          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough: the server looks for it in the others. " +
+          "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, in a like amount, and call again with find false. " +
           "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
-          "compared has sums of stores for the items they share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may be different amounts), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
-          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way to buy all with delivery, without substitutes and card prices. " +
-          "For not_attempted repeat the same call, unless the store says stopped. approx sums change after weighing.",
+          "compared sums the items that stores share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may differ in amount), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
+          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way to buy all with delivery, without card prices. It takes a substitute only if approved or nothing else is sold; substitutes lists what is not exact. singleStore is the store with most of the list, and what it lacks. " +
+          "nothingSimilar only means no such brand and size: search that store before you say it has none. " +
+          "For not_attempted repeat the same call, unless stopped is given. approx sums change after weighing.",
         inputSchema: z.object({
           items: z
             .array(

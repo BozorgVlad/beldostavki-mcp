@@ -116,7 +116,7 @@ A pack can be a range: "2.5 - 2.6 кг", "0,8-1,5кг". Stores compute the sum f
 
 Money is calculated in whole kopecks. A product sold by weight with no known step is shown but cannot be added to the cart.
 
-The price per kilogram or litre comes from the store. If the store gives none, the server computes it only when the size is clear. Litres are never converted to kilograms. Gross weight (`grossKg`) is never used for this. An unclear size, such as `300г/170г`, yields no unit price rather than a guess.
+The price per kilogram or litre comes from the store. If the store gives none, the server computes it only when the size is clear. Litres are never converted to kilograms. Gross weight (`grossKg`) is never used for this. An unclear size yields no unit price rather than a guess: `300г/170г`, a range such as `300-400 г` or `1-1,5 л`, or a number that may be thousands, such as `1 500 г`. Only after `№5` or `3 в 1` is the next number known to be a size of its own.
 
 ## compare_basket
 
@@ -159,7 +159,8 @@ For each store:
 For the whole call:
 
 - `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper. `amountsUnknown` names the items where they are not;
-- `split`: the cheapest way to buy the list, with delivery and minimum orders. Every group of stores that has all the items is tried; at equal prices the smaller one wins. Picks marked `substitute` are ignored unless nothing else exists. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown` and counted as free. Nothing is moved between stores only to reach a free delivery.
+- `split`: the cheapest way to buy the list, with delivery and minimum orders. Every group of stores that has all the items is tried; at equal prices the smaller one wins. A `substitute` that the user approved, before or in this call, competes on price like the other goods; one that nobody approved is ignored unless nothing else exists. `substitutes` of a store names the items that are not exact there. At equal prices and as many deliveries the exact goods win. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown` and counted as free. Nothing is moved between stores only to reach a free delivery;
+- `singleStore` in `split`: what one store alone would cost, and what is `missing` there, because a trifle sold in one place can force a second delivery. It is the store with the most items, the cheapest among equals. It is given when the split needs several deliveries, or when another store is cheaper even if what it lacks cost as much as in the split. The server does not judge what is a trifle.
 
 Bags are never part of goods totals.
 
@@ -182,7 +183,9 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 
 **Attribute rules**
 
-- Goods sold by weight need only the main word of the name, because most have no brand; other stores may sell them in bags.
+- Goods sold by weight are offered for a wanted piece only if the brand matches, after pieces with as many shared words. They are never counted or remembered as the same.
+- An empty list, `nothingSimilar`, means only that nothing passed these rules. The description tells the agent to search that store before it says that the store has none.
+- Wanted goods sold by weight need only the main word of the name, because most have no brand; other stores may sell them in bags.
 - The query is the first word of the name, the brand and the percentage. After a general word the name starts with the next capital letter: `Продукт из мяса птицы Рулет ароматный` is a `Рулет`. Without a brand it is the first two words that are not a size.
 - Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. Double letters count as one, so `Слуцкий` equals `Слуцкi`. One name may contain the other.
 - A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common, or one if they have only one; short words such as `Чай` must be in the name.
@@ -201,7 +204,9 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 
 - `approved` on an item is the user's decision: `true` keeps the substitutes picked there, `false` forgets them. It needs an exact pick, the product that the user wanted.
 - They are kept in `~/.beldostavki-mcp/preferences.json` next to the rules, one for each wanted product and store, and work in one direction only.
-- If they cannot be saved, the answer says so and the prices stay.
+- What is decided in a call already counts in it: a forgotten substitute is not looked up any more.
+- If they cannot be saved, `notSaved` says why and the prices stay. It also names each approved substitute that could not be read, with its store.
+- A damaged `preferences.json` is read as an empty one, but never written over: a change fails and names the file. A byte order mark is not damage.
 
 **Why it works this way (measured 2026-12-24)**
 

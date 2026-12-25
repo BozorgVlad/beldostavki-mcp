@@ -295,12 +295,12 @@ test("an approved substitute is kept, used where the same goods are missing, and
 
 test("substitutes that could not be saved are told, and the prices stay", async () => {
   const log = mock.method(console, "error", () => {});
-  const preferences: Preferences = { read: () => ({ rules: [], substitutes: [] }), change: () => { throw new Error("locked"); } };
+  const preferences: Preferences = { read: () => ({ rules: [], substitutes: [] }), change: () => { throw new ShopError("preferences.json is damaged"); } };
   const answer = await compare({ gippo: fakeStore({ goods: [product("a", 2)] }) }, [{ ...item("сыр", pick("gippo", "a")), approved: true }], undefined, { preferences });
   log.mock.restore();
-  assert.match(answer.notSaved, /could not be saved/);
+  assert.match(answer.notSaved, /could not be saved: preferences\.json is damaged/);
   const read = await compare({ gippo: fakeStore({ goods: [product("a", 2)] }) }, [{ ...item("сыр", pick("gippo", "a")), approved: true }]);
-  assert.match(read.notSaved, /No substitute was picked, or it could not be read, for: сыр/);
+  assert.match(read.notSaved, /No substitute was picked for: сыр/);
   assert.equal(answer.stores.gippo.goodsTotal, 2);
 });
 
@@ -340,4 +340,36 @@ test("a substitute is not compared with another one when the wanted product coul
   const green = fakeStore({ goods: [product("1", 2, { name: "Пломбир 250 г" })] });
   const { stores } = await compare({ edostavka: fakeStore(), gippo, green }, [item("пломбир", pick("edostavka", "broken"), pick("gippo", "a", "similar"), pick("green", "1", "substitute"))]);
   assert.deepEqual([stores.gippo.lines[0].differs, stores.green.lines[0].differs], [undefined, undefined]);
+});
+
+test("each approved substitute that could not be read is told, the others are kept", async () => {
+  const { preferences, saved } = fakePreferences();
+  const items = [{ ...item("пломбир", pick("gippo", "a"), pick("edostavka", "broken", "substitute"), pick("green", "1", "substitute")), approved: true }];
+  const { notSaved } = await compare({ edostavka: fakeStore(), gippo: fakeStore({ goods: [product("a", 2)] }), green: fakeStore({ goods: [product("1", 3)] }) }, items, undefined, { preferences });
+  assert.deepEqual(saved().map((s) => s.takeId), ["1"]);
+  assert.equal(notSaved, "Not saved, because these substitutes could not be read: пломбир (edostavka).");
+});
+
+test("a split counts a substitute approved now or before, and not one that is being forgotten", async () => {
+  const stores = { gippo: fakeStore({ goods: [product("a", 5)] }), green: fakeStore({ goods: [product("1", 3)] }) };
+  const { preferences } = fakePreferences();
+  const splitStores = async (approved: boolean | undefined, ...picks: StorePick[]) => Object.keys((await compare(stores, [{ ...item("сыр", pick("gippo", "a"), ...picks), approved }], undefined, { preferences })).split?.stores ?? {});
+  const substitute = pick("green", "1", "substitute");
+  assert.deepEqual(await splitStores(undefined, substitute), ["gippo"]);
+  assert.deepEqual(await splitStores(true, substitute), ["green"]);
+  assert.deepEqual(await splitStores(undefined), ["green"]);
+  // Nothing is left to compare with.
+  assert.deepEqual(await splitStores(false), []);
+});
+
+test("goods by weight are offered for a piece of the same brand, but neither counted nor remembered as the same", async () => {
+  const sulguni = { name: "Сулугуни Sveza, 200 г", brand: "Sveza" };
+  const gippo = fakeStore({ goods: [product("a", 8, sulguni)] });
+  const byWeight = product("w", 35, { name: "Сулугуни Sveza", byWeight: true, packKg: 0.3 });
+  const green = fakeStore({ goods: [byWeight], found: [byWeight] });
+  const { stores } = await compare({ gippo, green }, [item("сулугуни", pick("gippo", "a"))]);
+  assert.deepEqual([stores.green.lines, stores.green.notPicked[0].candidates.map((c: any) => [c.id, c.per])], [[], [["w", "kg"]]]);
+  const { memory, added } = fakeMemory();
+  await compare({ gippo, green }, [item("сулугуни", pick("gippo", "a"), pick("green", "w"))], memory);
+  assert.deepEqual(added, []);
 });

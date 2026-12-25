@@ -1,4 +1,4 @@
-import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much, problem, sameAmount, type Source, split, totals } from "./compare.js";
+import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much, orNothing, problem, sameAmount, type Source, split, totals } from "./compare.js";
 import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./errors.js";
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createPreferences, type Preferences, type Substitute } from "./preferences.js";
@@ -82,7 +82,7 @@ async function ask<T>(side: Side, count: number, work: () => Promise<Outcome<T>[
 
 /** Prices the picks of one store. `known` collects the products for the other stores. */
 async function priced(store: StoreName, shop: Store, items: Item[], known: Map<StorePick, Product>, signal: AbortSignal, pricingMs: number): Promise<Side> {
-  const picks = items.flatMap(({ name, picks }) => picks.filter((p) => p.store === store).map((pick) => ({ item: name, pick })));
+  const picks = items.flatMap(({ name, picks, approved }) => picks.filter((p) => p.store === store).map((pick) => ({ item: name, pick, approved })));
   const { products, note } = await shop.products(picks.map(({ pick }) => pick.id), within(pricingMs, signal));
   const errors = errorsOf(products);
   const stopped = errors.find((e) => e instanceof Unreachable);
@@ -90,11 +90,11 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
   const lost = stopped ?? errors.find((e) => e instanceof NotAttempted);
   if (lost && errors.length === products.length) throw lost;
   const side: Side = { store, shop, note, stopped, delivery: null, lines: [], unavailable: [], failed: [], notPicked: [] };
-  picks.forEach(({ item, pick }, i) => {
+  picks.forEach(({ item, pick, approved }, i) => {
     const outcome = products[i]!;
     if ("value" in outcome) {
       known.set(pick, outcome.value);
-      place(side, { item, product: outcome.value, quantity: pick.quantity, match: pick.match });
+      place(side, { item, product: outcome.value, quantity: pick.quantity, match: pick.match, approved });
     } else if (outcome.error.http === 404) side.unavailable.push({ item, id: pick.id, reason: outcome.error.message });
     else side.failed.push({ item, id: pick.id, ...failure(outcome.error) });
   });
@@ -232,6 +232,17 @@ function decided(items: Item[], known: Map<StorePick, Product>, saved: Substitut
   }, saved);
 }
 
+/** Approved items of which something is not kept. */
+function notKept(items: Item[], known: Map<StorePick, Product>): string | undefined {
+  const approved = items.filter((i) => i.approved);
+  const unread = approved.flatMap(({ name, picks }) => picks.filter((p) => p.match !== "exact" && !known.has(p)).map((p) => `${name} (${p.store})`));
+  const none = approved.filter(({ picks }) => picks.every((p) => p.match === "exact")).map((i) => i.name);
+  return [
+    unread.length ? `Not saved, because these substitutes could not be read: ${unread.join("; ")}.` : "",
+    none.length ? `No substitute was picked for: ${none.join("; ")}.` : "",
+  ].filter(Boolean).join(" ") || undefined;
+}
+
 /** The product that each item was made from: the first exact pick, or else the first one that could be read. */
 const wantedOf = (items: Item[], known: Map<StorePick, Product>) =>
   new Map(items.flatMap(({ name, picks }): [string, Much][] => {
@@ -240,8 +251,6 @@ const wantedOf = (items: Item[], known: Map<StorePick, Product>) =>
     const pick = (exact.length ? exact : picks).find((p) => known.has(p));
     return pick ? [[name, { product: known.get(pick)!, quantity: pick.quantity }]] : [];
   }));
-
-const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
 interface Options { memory?: Memory; preferences?: Preferences; pricingMs?: number; find?: boolean }
 
@@ -264,17 +273,17 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
     }),
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
-  const remembered = { same: memory.read(), substitutes: preferences.read().substitutes };
+  // What the user decides in this call already counts in it.
+  const remembered = { same: memory.read(), substitutes: decided(items, known, preferences.read().substitutes) };
   await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal, find)));
   memory.add(confirmed(items, known));
-  const useless = items.filter(({ picks, approved }) => approved && !picks.some((p) => canApprove(p, known))).map((i) => i.name);
-  let notSaved = useless.length ? `No substitute was picked, or it could not be read, for: ${useless.join("; ")}.` : undefined;
+  let notSaved = notKept(items, known);
   if (items.some((i) => i.approved !== undefined)) {
     try {
       preferences.change((saved) => ({ ...saved, substitutes: decided(items, known, saved.substitutes) }));
     } catch (e) {
       console.error("Could not save the substitutes", e);
-      notSaved = "The approved substitutes could not be saved, so they will be asked for again.";
+      notSaved = `What the user decided about substitutes could not be saved: ${e instanceof Error ? e.message : e}`;
     }
   }
 

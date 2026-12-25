@@ -43,14 +43,17 @@ export function isCandidate(wanted: Product, p: Product): boolean {
   if (!p.available || !mayBeSame(wanted, p)) return false;
   // Weighed goods seldom have a brand, and another store may sell them in bags. "Лук" and "Лук репчатый" share the main word.
   if (wanted.byWeight) return p.name.split(/[^\p{L}]+/u).some((word) => plain(word) !== "" && plain(word).startsWith(plain(wordsOf(wanted)[0]!).slice(0, 5)));
-  if (p.byWeight) return false;
   // Goods without a brand have only their words, some just one: "Сметана", or a short one: "Чай".
-  if (!wanted.brand) return stems(wanted).size ? sharedWords(wanted, p) >= Math.min(2, stems(wanted).size) : plain(p.name).includes(plain(queryFor(wanted)));
+  if (!wanted.brand) return !p.byWeight && (stems(wanted).size ? sharedWords(wanted, p) >= Math.min(2, stems(wanted).size) : plain(p.name).includes(plain(queryFor(wanted))));
+  // The same brand may be sold by weight here. That is never the same goods as a piece, only something to offer.
   return (p.brand !== undefined && sameBrand(wanted.brand, p.brand)) || inName(wanted.brand, p);
 }
 
-/** The candidates that share the most words come first: the search of a store does not know what was picked elsewhere. */
-export const closest = (wanted: Product, candidates: Product[]): Product[] => candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a));
+/** The candidates that share the most words come first, and those sold in the same way: the search of a store does not know what was picked elsewhere. */
+export const closest = (wanted: Product, candidates: Product[]): Product[] => {
+  const otherWay = (p: Product) => Number(p.byWeight !== wanted.byWeight);
+  return candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a) || otherWay(a) - otherWay(b));
+};
 
 const GENERIC = /^(продукт|прод|изделие|изд|п\/ф|полуфабрикат)\.?$/i;
 /** The words of a name without sizes, so not the "1 л" of "Молоко, 1 л". */
