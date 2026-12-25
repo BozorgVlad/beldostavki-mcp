@@ -26,6 +26,13 @@ test("sizes are read from real product names", () => {
 test("an unclear size is unknown, not a guess", () => {
   assert.equal(parseSize("Консервы 300г/170г"), undefined);
   assert.equal(parseSize("Банан"), undefined);
+  assert.equal(parseSize("Подгузники 9-14 кг, 62 шт"), undefined);
+  assert.equal(parseSize("Сахар 1 000 г"), undefined);
+  assert.deepEqual(parseSize("Мука в/с №1 500 г"), g(500));
+  // A hostile name must not keep the server busy.
+  const began = performance.now();
+  for (const parse of [parseSize, parsePercent, parseRange]) parse("1".repeat(100_000));
+  assert.ok(performance.now() - began < 500);
   assert.equal(parseSize("Чай 10 грамм"), undefined);
   assert.equal(parseSize(undefined), undefined);
 });

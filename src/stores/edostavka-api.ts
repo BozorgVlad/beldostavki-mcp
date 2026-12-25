@@ -3,7 +3,7 @@ import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachab
 import { PAUSE_MS, readPause, savePause } from "./edostavka-pause.js";
 import { sessions } from "../session.js";
 import { clean } from "./shared.js";
-import { REQUEST_MS, USER_AGENT } from "./site-api.js";
+import { REQUEST_MS, textOf, USER_AGENT } from "./site-api.js";
 
 export const EDOSTAVKA_SITE = "https://edostavka.by";
 const CACHE_MS = 5 * 60_000;
@@ -12,8 +12,8 @@ interface CallOptions {
   body?: unknown;
   /** Works without a login: falls back to a guest session. */
   guest?: boolean;
-  /** Repeats of the same request within a few minutes get the same answer. */
-  cache?: boolean;
+  /** Repeats of the same request within a few minutes get the same answer. A function says whether an answer is worth keeping. */
+  cache?: boolean | ((data: any) => boolean);
   /** Stops before the next request; a request already sent is never cut off. */
   signal?: AbortSignal | undefined;
 }
@@ -85,7 +85,7 @@ export class EdostavkaApi {
     const cached = cache && answers.get(key);
     if (cached) return cached.data;
     const data = await this.#request(own, method, path, { body, guest, signal });
-    if (cache) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
+    if (typeof cache === "function" ? cache(data) : cache) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
     return data;
   }
 
@@ -161,7 +161,7 @@ export class EdostavkaApi {
         signal: AbortSignal.timeout(REQUEST_MS),
       });
       if (!init) await res.body?.cancel();
-      answer = { status: res.status, ok: res.ok, cookies: res.headers.getSetCookie(), text: init ? await res.text() : "" };
+      answer = { status: res.status, ok: res.ok, cookies: res.headers.getSetCookie(), text: init ? await textOf(res) : "" };
     } catch {
       throw new Unreachable("edostavka");
     }
@@ -186,6 +186,7 @@ function parse({ status, ok, text }: Answer): unknown {
   try {
     data = JSON.parse(text);
   } catch {
+    if (status >= 500) throw new Unreachable("edostavka");
     throw new SiteChanged("edostavka", `HTTP ${status}`);
   }
   if (ok) return data;

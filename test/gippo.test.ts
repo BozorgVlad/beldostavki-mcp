@@ -38,6 +38,7 @@ function fakeSite({ signedIn = true, market = true, address = true, cart = { a: 
     few: product("few", { price: 3, max_qty: 5 }),
     cheese: product("cheese", { price: 20, scale_step_price: 7, max_qty: 1.05 }, { short_name_uom: "КГ", pass_scales_step: "0.35" }),
     card: product("card", { price: 4, max_qty: 9, is_loyalty_promo: true, promo_price_before: "5.00" }),
+    club: product("club", { price: 4, max_qty: 9, is_loyalty_promo: true, promo_price_before: null }),
     sale: product("sale", { price: 4, max_qty: 9, is_loyalty_promo: false, promo_price_before: "5.00" }),
     gone: product("gone", null, { breadcrumbs: [], properties: { grossWeight: { value: 0.52 } } }),
     bag: product("bag", { price: 0.5, max_qty: 9 }, { is_package: true }),
@@ -165,6 +166,14 @@ test("the address tool shows saved addresses without private details", async () 
 test("a changed answer is an error, not an empty cart", async () => {
   const { shop } = fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: {} }) : undefined) });
   await assert.rejects(shop.cart(), SiteChanged);
+});
+
+test("a price that is only for the loyalty card is not shown as the normal one, and pages are asked for", async () => {
+  const { shop, seen } = fakeSite();
+  const { products } = await shop.products(["club"]);
+  assert.deepEqual(products.map((o) => "value" in o && [o.value.price, o.value.priceWithCard]), [[undefined, 4]]);
+  await shop.search(["а"], { ...options, page: 3 });
+  assert.equal(seen.at(-1)!.query.get("page"), "3");
 });
 
 test("a card gives the limit in packs, and a missing product is said plainly", async () => {

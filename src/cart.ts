@@ -1,22 +1,23 @@
 import { problem } from "./compare.js";
-import { AddressRequired, type Failure, failure, isUncertain, ShopError, Unconfirmed } from "./errors.js";
+import { AddressRequired, type Failure, failure, isUncertain, ShopError, type Status, Unconfirmed } from "./errors.js";
 import { withLock } from "./lock.js";
 import { NO_SAVED_ADDRESS } from "./stores/shared.js";
 import { type AddressStore, type Amount, type Cart, LABEL, type Product, type Store, type StoreName } from "./stores/types.js";
-import type { Done, Problem } from "./text.js";
 import { within } from "./time.js";
 
 /** Some clients give up after a minute, and one request takes at most 10 seconds. */
-const WRITE_MS = 35_000;
+export const WRITE_MS = 35_000;
 /** So that a slow store still gets the products it has already answered for. The next call goes on from there. */
-const LOOKUP_MS = 15_000;
+export const LOOKUP_MS = 15_000;
 /** Counted from the start of the call too. */
-const CHECK_MS = 48_000;
+export const CHECK_MS = 48_000;
 
 const BAGS = "The store counts the bags itself.";
 
 /** The final amount in pieces or packs; 0 removes the product. */
 export interface Change { id: string; quantity: number }
+export interface Done { id: string; name?: string | undefined; quantity: number; sum?: number | undefined; approx?: boolean | undefined }
+export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string | undefined; requested: number; quantity?: number | undefined }
 interface Options { lock?: typeof withLock; writeMs?: number; lookupMs?: number }
 
 const lineOf = (cart: Cart, id: string) => cart.items.find((i) => i.id === id);
@@ -80,7 +81,7 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
         const p = outcome.value;
         names.set(id, p.name);
         const most = limitOf(p, quantity);
-        const reason = p.bag ? BAGS : problem(p, most);
+        const reason = p.bag ? BAGS : problem({ ...p, price: p.price ?? p.priceWithCard }, most);
         if (reason) return void reasons.set(id, { status: "failed", reason });
         if (most < quantity) limits.set(id, most);
         if (lineOf(before, id)?.quantity !== most) amounts.push({ id, quantity: most, packKg: p.packKg });
@@ -126,14 +127,21 @@ export async function updateCart(name: StoreName, shop: Store, changes: Change[]
       }
       const why = reasons.get(id);
       const outOfStock = isOutOfStock(after, id);
-      const cut = limits.has(id) && now === limits.get(id);
+      // What the cart shows says more than how the request ended.
+      const cut = limits.has(id) && now === limits.get(id) && !outOfStock;
+      // Gippo adds one piece and then sets the amount: the time may end between the two.
+      const partly = quantity > 0 && now !== had && why?.status === "not_attempted";
       problems.push({
         id,
         name: title,
         requested: quantity,
         quantity: now,
-        status: why && why.status !== "failed" ? why.status : (now === had && !cut) || outOfStock ? "failed" : "adjusted",
-        reason: why?.reason ?? (outOfStock && quantity ? "In the cart, but out of stock." : cut ? `at most ${now} can be ordered` : now === had ? "The store did not apply the change." : "The store changed the quantity itself: pack size or stock."),
+        status: cut || partly ? "adjusted" : why && why.status !== "failed" ? why.status : now === had || outOfStock ? "failed" : "adjusted",
+        reason: cut
+          ? `at most ${now} can be ordered`
+          : partly
+            ? "In the cart, but the call ended before its quantity was set. Repeat the same call."
+            : (why?.reason ?? (outOfStock && quantity ? "In the cart, but out of stock." : now === had ? "The store did not apply the change." : "The store changed the quantity itself: pack size or stock.")),
         siteMessage: why?.siteMessage,
       });
     }

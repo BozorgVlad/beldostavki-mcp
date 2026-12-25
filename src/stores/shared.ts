@@ -5,9 +5,11 @@ import { type Amount, LABEL, type Order, type Outcome, type Product, type QueryR
 export const round2 = (n: number) => Math.round(n * 100 + 1e-6) / 100;
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** Text written by a site: no control characters, limited length, "-" means unknown. */
+/** Characters that show nothing. They could carry a text that the user does not see and the model does. */
+const INVISIBLE = /[\p{Cf}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]+/gu;
+/** Text written by a site: no control or invisible characters, limited length, "-" means unknown. */
 export function clean(value: unknown, max = 1_500): string | undefined {
-  const t = typeof value === "string" || typeof value === "number" ? String(value).replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim() : "";
+  const t = typeof value === "string" || typeof value === "number" ? String(value).replace(INVISIBLE, "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim() : "";
   return t && t !== "-" ? (t.length > max ? `${t.slice(0, max)}…` : t) : undefined;
 }
 
@@ -96,21 +98,25 @@ export async function eachQuery(
   return outcomes.map((o, i) => ({ query: queries[i]!, ...("error" in o ? failure(o.error) : o.value) }));
 }
 
-/** Reads orders one by one. A broken one, or the end of the time, keeps the others. */
+/** Reads orders one by one. A broken one, a lost connection or the end of the time keeps the others. */
 export async function eachOrder<T>(raw: T[], dateOf: (raw: T) => string | undefined, one: (raw: T) => Promise<Order> | Order): Promise<Order[]> {
   const orders: Order[] = [];
   let first: ShopError | undefined;
+  /** The store is gone: it gets no more requests, and this is the reason to tell. */
+  let lost: Unreachable | undefined;
   let read = 0;
   for (const r of raw) {
     try {
+      if (lost) throw lost;
       orders.push(await one(r));
       read++;
     } catch (e) {
-      if (!(e instanceof ShopError) || e instanceof LoginRequired || e instanceof Unreachable) throw e;
+      if (!(e instanceof ShopError) || e instanceof LoginRequired) throw e;
+      if (e instanceof Unreachable) lost = e;
       first ??= e;
       orders.push({ date: dateOf(r), error: e.message });
     }
   }
-  if (first && !read) throw first;
+  if (first && !read) throw lost ?? first;
   return orders;
 }

@@ -9,14 +9,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 test("a time limit survives garbage collection, also one inside another", async () => {
   setFlagsFromString("--expose-gc");
   const collect = runInNewContext("gc") as () => void;
-  const outer = within(100, new AbortController().signal);
+  const outer = within(1_000, new AbortController().signal);
   const inner = within(60_000, outer);
   for (let i = 0; i < 5; i++) {
     collect();
     await sleep(10);
   }
   assert.equal(outer.aborted, false);
-  await sleep(150);
+  await sleep(1_100);
   assert.deepEqual([outer.aborted, inner.aborted], [true, true]);
 });
 

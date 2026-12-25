@@ -40,7 +40,7 @@ claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src
 | `get_delivery_address` | saved addresses (Gippo and Green) |
 | `set_delivery_address` | switches to another saved address (Gippo and Green) |
 
-Only `update_cart`, `set_delivery_address` and `login` change anything. The others are marked as read-only, so a client can allow them without asking.
+Only `update_cart`, `set_delivery_address` and `login` change anything in a store or a login. `compare_basket` changes no store, but remembers exact pairs on your computer. The others are marked as read-only, so a client can allow them without asking.
 
 ## Signing in
 

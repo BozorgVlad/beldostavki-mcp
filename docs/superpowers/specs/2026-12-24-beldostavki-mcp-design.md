@@ -223,7 +223,8 @@ These numbers are not hardcoded. The server reads them from the site and treats 
 - `done` lists what the cart holds as asked, `removed` the ids of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported.
-- Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`.
+- Statuses in `problems`: `adjusted`, `failed`, `unknown` and `not_attempted`. What the cart shows comes first: a product that got in with another amount is `adjusted`, however the request ended.
+- Edostavka's delivery terms need two more requests, so they are left out when nothing was written or a removal was held back.
 - Before a change Edostavka is asked for the account again, not from memory. Without a clear answer nothing is written.
 - If the cart cannot be read after a write, the whole answer is `unknown` and tells the agent to call `get_cart` first.
 - A write that timed out is `unknown` unless the cart already shows the wanted quantity. It is never repeated.
@@ -258,7 +259,7 @@ Stores answer independently and in parallel. A store's status is `ok`, `login_re
 - After a block the server leaves the site alone for one hour, then tries once. The time is kept in `~/.edostavka-mcp/blocked-until`, so all clients wait together, and the response says when the pause ends.
 - An HTML 403 on a saved login can also mean that the login expired. The server then asks for a profile as a guest: if guests are served, the answer is `login_required`; if not, it is a block.
 - Requests start at least 0.5 seconds apart in each server process. A refused login is skipped by searches for 5 minutes, not tried for every query, and is used again as soon as it works.
-- A repeated identical search is answered from memory for 5 minutes. The cache is dropped after a login. Cards read by `compare_basket` are cached too. Carts and the cards of `get_product` are never cached.
+- A repeated identical search is answered from memory for 5 minutes. The cache is dropped after a login. Cards read by `compare_basket` are cached too. Goods that were out of stock are asked for again. Carts and the cards of `get_product` are never cached.
 
 A missing or malformed required field (id, quantity, unit, price, total) is an error, not a zero.
 
@@ -269,7 +270,7 @@ A missing or malformed required field (id, quantity, unit, price, total) is an e
 - The login page keeps its random address, Host check and JSON-only requests. The limit of five codes is enforced before each request, and nothing is saved after the login has ended. Today parallel requests bypass that limit.
 - Login attempts and their addresses are kept per store. SMS requests have a cooldown per store.
 - Temporary Edostavka browser profiles are also cleaned up at startup.
-- Text written by a site is data, not instructions. Site messages go in their own `siteMessage` field, with control characters removed and the length capped.
+- Text written by a site is data, not instructions. The descriptions of the tools that show it say so. Site messages go in their own `siteMessage` field. Control and invisible characters are removed, the length is capped, and an answer above 10 MB is refused.
 - Tokens, the phone number and the SMS code never reach the model's context.
 
 ## Edostavka live check
@@ -300,7 +301,8 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 
 | File | Responsibility |
 |---|---|
-| `src/index.ts` | tool definitions and startup |
+| `src/index.ts` | startup |
+| `src/server.ts` | tool definitions |
 | `src/stores-flag.ts` | the `--stores` flag |
 | `src/stores/types.ts` | shared product, cart and store types |
 | `src/stores/edostavka.ts`, `gippo.ts`, `green.ts` | site requests and mapping to the shared types |

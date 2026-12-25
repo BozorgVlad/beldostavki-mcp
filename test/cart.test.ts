@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { type Change, setAddress, updateCart } from "../src/cart.js";
+import { PRICING_MS } from "../src/basket.js";
+import { type Change, CHECK_MS, LOOKUP_MS, setAddress, updateCart, WRITE_MS } from "../src/cart.js";
 import { Blocked, LoginRequired, NotAttempted, ShopError, Unreachable } from "../src/errors.js";
+import { READ_MS, SIGNED_IN_MS } from "../src/server.js";
 import { each, together } from "../src/stores/shared.js";
+import { REQUEST_MS } from "../src/stores/site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, DeliveryAddress, Product } from "../src/stores/types.js";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -362,4 +365,26 @@ test("no removal starts after the time of the call", async () => {
   const fake = fakeStore({ cart: { bread: 1 }, onPut: () => stop.abort() });
   const r = plain(await updateCart("green", fake.shop, list({ milk: 1, bread: 0 }), stop.signal, { lock }));
   assert.deepEqual([r.done.map((d: any) => d.id), statuses(r), fake.cart.get("bread")], [["milk"], [["bread", "not_attempted", 1]], 1]);
+});
+
+test("what the cart shows comes before how the request ended", async () => {
+  // Gippo adds one piece first, and the time ends before the amount is set.
+  const partly = fakeStore({ onPut: (a, cart) => { cart.set(a.id, 1); throw new NotAttempted(); } });
+  const r = await update(partly, { milk: 5 });
+  assert.deepEqual(statuses(r), [["milk", "adjusted", 1]]);
+  assert.match(r.problems[0].reason, /quantity was set. Repeat/);
+  // Cut to the limit, written, but the answer was lost.
+  const cut = await update(fakeStore({ onPut: (a, cart) => { cart.set(a.id, a.quantity); throw new Unreachable("green"); } }), { few: 9 });
+  assert.deepEqual([statuses(cut), cut.problems[0].reason], [[["few", "adjusted", 5]], "at most 5 can be ordered"]);
+});
+
+test("a product with only a card price can be put into the cart", async () => {
+  catalog.club = product("club", { price: undefined, priceWithCard: 4 });
+  assert.deepEqual((await update(fakeStore(), { club: 1 })).problems, undefined);
+});
+
+test("every call ends within a minute", () => {
+  assert.ok(LOOKUP_MS < WRITE_MS && WRITE_MS + REQUEST_MS <= CHECK_MS + REQUEST_MS && CHECK_MS + REQUEST_MS < 60_000);
+  assert.ok(PRICING_MS < READ_MS && READ_MS + REQUEST_MS < 60_000);
+  assert.ok(SIGNED_IN_MS + 30_000 < 60_000);
 });

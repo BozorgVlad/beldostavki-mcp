@@ -41,6 +41,13 @@ export class LoginRequired extends ShopError {
   }
 }
 
+/** Undefined when nobody is signed in. */
+export const ifSignedIn = <T>(work: Promise<T>): Promise<T | undefined> =>
+  work.catch((e: unknown) => {
+    if (e instanceof LoginRequired) return undefined;
+    throw e;
+  });
+
 export class SiteChanged extends ShopError {
   constructor(store: StoreName, detail: string) {
     super(`${LABEL[store]} gave an unexpected answer (${detail}). The site may have changed.`);

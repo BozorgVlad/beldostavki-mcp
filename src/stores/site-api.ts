@@ -8,6 +8,19 @@ export const REQUEST_MS = 10_000;
 /** Requests to one site at the same time, as a browser that opens a page does. */
 export const AT_ONCE = 3;
 
+/** A search is about 1 MB at most. More is a broken or hostile answer, and a small compressed one can unpack to gigabytes. */
+export const MAX_ANSWER = 10_000_000;
+export async function textOf(res: Response): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of res.body ?? []) {
+    size += part.length;
+    if (size > MAX_ANSWER) throw new Error("The answer is too large.");
+    parts.push(part);
+  }
+  return new TextDecoder().decode(Buffer.concat(parts));
+}
+
 export interface Site {
   store: StoreName;
   /** The only origin that may get the login. */
@@ -77,7 +90,7 @@ export class SiteApi {
         redirect: "error",
         signal: AbortSignal.timeout(REQUEST_MS),
       });
-      text = await res.text();
+      text = await textOf(res);
     } catch {
       throw new Unreachable(store);
     }

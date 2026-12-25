@@ -1,4 +1,4 @@
-import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
+import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, together } from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
@@ -176,13 +176,7 @@ export class Green implements AddressStore {
   }
 
   async signedIn(signal?: AbortSignal): Promise<boolean> {
-    try {
-      await this.api.call("GET", "users/me", { signal });
-      return true;
-    } catch (e) {
-      if (e instanceof LoginRequired) return false;
-      throw e;
-    }
+    return Boolean(await ifSignedIn(this.api.call("GET", "users/me", { signal }).then(() => true)));
   }
 
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
@@ -385,12 +379,7 @@ export class Green implements AddressStore {
 
   /** The store whose prices and stock apply. */
   async #context(signal?: AbortSignal): Promise<Context> {
-    let user: RawUser | undefined;
-    try {
-      user = await this.api.call<RawUser>("GET", "users/me", { signal });
-    } catch (e) {
-      if (!(e instanceof LoginRequired)) throw e;
-    }
+    const user = await ifSignedIn(this.api.call<RawUser>("GET", "users/me", { signal }));
     if (isPickup(user)) return { user, storeId: user?.pickUpStoreId ?? DEFAULT_STORE_ID };
     return { user, storeId: user?.deliveryAddress ? await this.#storeOf(user.deliveryAddress, signal) : DEFAULT_STORE_ID };
   }

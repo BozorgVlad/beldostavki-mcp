@@ -49,7 +49,7 @@ test("the server offers its tools with plain schemas", { timeout: 20_000 }, () =
     assert.deepEqual(tools.map((t: any) => t.name).sort(), ["compare_basket", "get_cart", "get_delivery_address", "get_orders", "get_product", "login", "search_products", "set_delivery_address", "update_cart"]);
     assert.doesNotMatch(JSON.stringify(tools), /anyOf|oneOf|\$ref|exclusiveM/);
     // So that a client can allow reading without asking, and ask before each change.
-    assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["update_cart", true], ["login", false], ["set_delivery_address", true]]);
+    assert.deepEqual(tools.filter((t: any) => !t.annotations.readOnlyHint).map((t: any) => [t.name, t.annotations.destructiveHint]), [["compare_basket", false], ["update_cart", true], ["login", false], ["set_delivery_address", true]]);
     // These parts of a definition are in the context of every conversation.
     const size = JSON.stringify(tools.map(({ name, description, inputSchema }: any) => ({ name, description, inputSchema }))).length;
     assert.ok(size < 8_000, `${size} characters`);

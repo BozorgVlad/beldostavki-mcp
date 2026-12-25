@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { LoginRequired, ShopError } from "./errors.js";
@@ -19,12 +19,18 @@ export const VALID: Record<StoreName, RegExp> = {
   green: /^[\w.-]+=[\w.%+/=-]+(; [\w.-]+=[\w.%+/=-]+)*$/,
 };
 
-/** A new file replaces the old one, so loose permissions are not inherited and nobody reads half a file. */
+/** A new file replaces the old one, so nobody reads half a file. Windows ignores the modes: there the home folder protects it. */
 export function replaceFile(file: string, value: string) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const fresh = `${file}.${process.pid}.new`;
-  writeFileSync(fresh, value, { mode: 0o600 });
-  renameSync(fresh, file);
+  try {
+    writeFileSync(fresh, value, { mode: 0o600 });
+    renameSync(fresh, file);
+  } catch (e) {
+    // Another program may hold the old file open. A login must not stay behind under a name nobody deletes.
+    rmSync(fresh, { force: true });
+    throw e;
+  }
 }
 
 export function createSession(store: StoreName, file: string): Session {

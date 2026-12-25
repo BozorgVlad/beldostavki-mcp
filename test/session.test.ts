@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,13 @@ test("logins of the old servers are reused", () => {
   assert.equal(sessions.gippo.file, join(homedir(), ".gippo-market-mcp", "token"));
   assert.equal(sessions.green.file, join(homedir(), ".greendostavka-mcp", "session"));
 });
+
+test("a login that could not be saved does not stay behind", () => inFolder((dir) => {
+  // A folder with something in it cannot be replaced, like a file that another program holds open.
+  mkdirSync(join(dir, "token", "x"), { recursive: true });
+  assert.throws(() => createSession("gippo", join(dir, "token")).save("1|abc"));
+  assert.deepEqual(readdirSync(dir), ["token"]);
+}));
 
 test("a login file is replaced whole, and a damaged one asks to sign in", () => inFolder((dir) => {
   const session = createSession("gippo", join(dir, "sub", "token"));

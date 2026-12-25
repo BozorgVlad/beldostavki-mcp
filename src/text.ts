@@ -1,3 +1,6 @@
+import type { NotPicked } from "./basket.js";
+import type { Done, Problem } from "./cart.js";
+
 type Fields = Record<string, unknown>;
 const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 const isRows = (value: unknown): value is Fields[] => Array.isArray(value) && value.length > 0 && value.every(isFields);
@@ -43,8 +46,6 @@ export function asText(answer: object): string {
   return lines.join("\n");
 }
 
-export type Done = Fields & { id: string; quantity: number };
-export type Problem = Fields & { id: string; status: string; reason: string };
 /** What a change of a cart did. Things that need only an id or share one reason are told in one line. */
 export function updateText({ done, problems = [], ...rest }: { done: Done[]; problems?: Problem[] | undefined }): string {
   const waiting = problems.filter((p) => p.status === "not_attempted");
@@ -63,9 +64,9 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
 interface Basket { stores: Record<string, object>; common?: object; split?: object }
 /** A comparison. The items that were looked for and not found share one line. */
 export function basketText({ stores, ...all }: Basket): string {
-  const nothing = (n: { candidates?: object[] }) => n.candidates?.length === 0;
+  const nothing = (n: NotPicked) => n.candidates?.length === 0;
   const short = Object.entries(stores).map(([name, store]) => {
-    const { notPicked = [], ...rest } = store as { notPicked?: { item: string; candidates?: object[] }[] };
+    const { notPicked = [], ...rest } = store as { notPicked?: NotPicked[] };
     return [name, { ...rest, notPicked: orNothing(notPicked.filter((n) => !nothing(n))), nothingSimilar: orNothing(notPicked.filter(nothing).map((n) => n.item)) }];
   });
   return [storesText(Object.fromEntries(short)), ...(all.common ? ["# all stores", asText(all)] : [])].join("\n");

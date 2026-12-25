@@ -1,4 +1,4 @@
-import { LoginRequired, ShopError, SiteChanged } from "../errors.js";
+import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
 import { clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, round2, round3, siteAmount, wholePacks } from "./shared.js";
 import { createShortIds, type Ids } from "./short-ids.js";
@@ -106,7 +106,8 @@ function toProduct(p: RawProduct, marketId: number | undefined, ids: Ids): Produ
   const pack = packKg(p);
   const before = Number(offer?.promo_price_before) || undefined;
   const higher = offer && before && before > offer.price ? before : undefined;
-  const withCard = offer?.is_loyalty_promo && higher ? offer.price : undefined;
+  // Without the price before, only the card price is known.
+  const withCard = offer?.is_loyalty_promo && (higher || !before) ? offer.price : undefined;
   const price = withCard === undefined ? offer?.price : higher;
   // The site allows 100 when it has no limit of its own.
   const max = offer ? Math.floor(round3((offer.ignore_max_qty ? 100 : (offer.max_qty ?? 100)) / (pack ?? 1))) : 0;
@@ -174,13 +175,7 @@ export class Gippo implements AddressStore {
   }
 
   async signedIn(signal?: AbortSignal): Promise<boolean> {
-    try {
-      await this.api.call("GET", "self", { signal });
-      return true;
-    } catch (e) {
-      if (e instanceof LoginRequired) return false;
-      throw e;
-    }
+    return Boolean(await ifSignedIn(this.api.call("GET", "self", { signal }).then(() => true)));
   }
 
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
@@ -346,12 +341,7 @@ export class Gippo implements AddressStore {
 
   /** The cart on the server knows the address and the store, so prices and stock follow it. */
   async #context(signal?: AbortSignal): Promise<Context> {
-    let basket: Basket | undefined;
-    try {
-      basket = await this.#basket(signal);
-    } catch (e) {
-      if (!(e instanceof LoginRequired)) throw e;
-    }
+    const basket = await ifSignedIn(this.#basket(signal));
     const chosen = basket?.data.market ?? undefined;
     return { basket, market: chosen ?? (await this.#guestMarket()), chosen: Boolean(chosen) };
   }

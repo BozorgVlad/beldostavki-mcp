@@ -13,7 +13,7 @@ export interface Item { name: string; picks: StorePick[] }
 const LOOK_THROUGH = 30;
 const MAX_CANDIDATES = 3;
 /** A slow store stops reading prices here, so that the others still have time to look for what is missing. */
-const PRICING_MS = 30_000;
+export const PRICING_MS = 30_000;
 
 /** What is known about one store so far. */
 interface Side {
@@ -26,8 +26,10 @@ interface Side {
   lines: Choice[];
   unavailable: object[];
   failed: object[];
-  notPicked: object[];
+  notPicked: NotPicked[];
 }
+/** Candidates, or why there are none. An empty list means that the store was searched in vain. */
+export interface NotPicked { item: string; candidates?: object[]; status?: string; reason?: string }
 /** A product that the agent picked in another store, by which the same one is looked for here. */
 type Reference = StorePick & { product: Product };
 interface Wanted { item: string; references: Reference[] }
@@ -97,7 +99,7 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
 async function complete(side: Side, sides: Side[], items: Item[], known: Map<StorePick, Product>, remembered: Same[], signal: AbortSignal, search: boolean) {
   const { store, shop } = side;
   /** Why an item is still missing, or what is similar to it. */
-  const answers = new Map<Wanted, object>();
+  const answers = new Map<Wanted, Omit<NotPicked, "item">>();
   let wanted = items
     .filter(({ picks }) => !picks.some((p) => p.store === store))
     .map(({ name, picks }): Wanted => {

@@ -2,13 +2,14 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ShopError } from "../errors.js";
 import { saveLogin } from "../lock.js";
 import { GIPPO, Gippo } from "../stores/gippo.js";
 import { GREEN, Green } from "../stores/green.js";
 import { clean } from "../stores/shared.js";
-import { REQUEST_MS, type Site, SiteApi, USER_AGENT } from "../stores/site-api.js";
+import { REQUEST_MS, type Site, SiteApi, textOf, USER_AGENT } from "../stores/site-api.js";
 import { LABEL } from "../stores/types.js";
 import { page, phoneDigits } from "./sms-page.js";
 
@@ -38,7 +39,7 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     });
-    text = await res.text();
+    text = await textOf(res);
   } catch {
     throw new PageError("Магазин не отвечает. Попробуй ещё раз через минуту.");
   }
@@ -94,11 +95,15 @@ export const SMS_SITES: Record<"gippo" | "green", SmsSite> = {
 const lastSms = new Map<string, number>();
 export const resetCooldown = () => lastSms.clear();
 
+/** With its full path on Windows, which would otherwise start a cmd.exe lying in the folder the agent works in. */
+export const openerFor = (url: string): [string, string[]] =>
+  process.platform === "win32"
+    ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/c", "start", "", url]]
+    : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+
 function openInBrowser(url: string) {
-  const [cmd, args]: [string, string[]] =
-    process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
   try {
-    spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+    spawn(...openerFor(url), { stdio: "ignore", detached: true }).on("error", () => {}).unref();
   } catch {
     // The URL is also shown to the user.
   }

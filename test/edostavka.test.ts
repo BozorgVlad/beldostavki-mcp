@@ -56,6 +56,24 @@ test("search maps pieces and packs to the shared format and sorts by rating", as
   assert.deepEqual([potato.minQuantity, potato.step, potato.unitPrice], [2, 1, undefined]);
 });
 
+test("a price that the site leaves empty is unknown, not a zero", async () => {
+  const none = (p: any) => ({ ...p, price: { basePrice: 5, discountedPrice: null } });
+  const { shop } = shopWith({
+    "search/full": { listing: { products: [none(potatoes)] } },
+    basket: { availableItems: [none(potatoes)], unavailableItems: [], basketPrice: { paymentAmount: 1 } },
+  });
+  const [found] = ((await shop.search(["а"], options)).results[0] as { products: any[] }).products;
+  assert.deepEqual([found.price, found.packPrice, found.oldPrice], [undefined, undefined, undefined]);
+  assert.equal((await shop.cart(undefined, { delivery: false })).items[0]!.sum, undefined);
+});
+
+test("only the latest reviews are shown, and goods sold by the box keep their step", async () => {
+  const box = { ...sourCream, quantityInfo: { ...sourCream.quantityInfo, startOrderFrom: 6, division: 6 } };
+  const { shop } = shopWith({ "product/1357000": { product: box, review: { reviews: Array.from({ length: 30 }, () => ({ rating: 5, review: "Вкусно" })) } } });
+  const { product, details } = await shop.product("1357000");
+  assert.deepEqual([product.minQuantity, product.step, (details as any).latestReviews.length], [6, 6, 10]);
+});
+
 test("search without a login says so", async () => {
   const { shop } = shopWith({ "search/full": search }, null);
   assert.match((await shop.search(["сметана"], options)).note!, /Not signed in/);

@@ -181,8 +181,12 @@ for (const [name, page] of [
 test("a JSON refusal still means a missing login, and a failing server is not a block", async () => {
   await assert.rejects(fakeSite({ intercept: () => json({}, 403) }).shop.cart(), LoginRequired);
   const { shop, pause } = fakeSite({ intercept: () => checkPage(502) });
-  await assert.rejects(shop.cart(), SiteChanged);
+  await assert.rejects(shop.cart(), Unreachable);
   assert.equal(pause.until, 0);
+  // Nor does it get the rest of a list.
+  const down = fakeSite({ intercept: () => checkPage(502) });
+  await down.shop.products(["1", "2", "3"]);
+  assert.equal(down.seen.filter((r) => r.path.startsWith("product/")).length, 1);
 });
 
 test("a blocked search sends one request, not one per query", async () => {
@@ -336,11 +340,12 @@ test("requests keep a distance from each other, also between the shop and the lo
   const times: number[] = [];
   const intercept = () => void times.push(performance.now());
   const [shop, login] = [fakeSite({ intervalMs: 40, intercept }).shop, fakeSite({ intervalMs: 40, intercept }).shop];
+  const began = performance.now();
   await Promise.all([shop.search(["a", "b"], first5), login.accountState()]);
   times.sort((a, b) => a - b);
   assert.equal(times.length, 4);
-  // Timers may fire a moment early.
-  assert.ok(times.slice(1).every((t, i) => t - times[i]! >= 30), times.join());
+  // Counted from the start: a late timer brings the next request nearer. Timers may also fire a moment early.
+  assert.ok(times.every((t, i) => t - began >= 40 * i - 10), times.join());
 });
 
 test("the same search is not sent twice, until the cache is cleared", async () => {
@@ -402,4 +407,16 @@ test("orders read before the time ended are kept", async () => {
   const orders = await shop.orders(2, time.signal);
   assert.equal(orders[0]!.products!.length, 1);
   assert.match(orders[1]!.error!, /ran out of time/);
+});
+
+test("goods that were out of stock are asked for again, the others are not", async () => {
+  const { shop, seen } = fakeSite();
+  await shop.search(["ok"], first5);
+  const available = async () => (await shop.products(["1", "3"])).products.map((o) => "value" in o && o.value.available);
+  assert.deepEqual(await available(), [true, true]);
+  assert.deepEqual(seen.filter((r) => r.path.startsWith("product/")).map((r) => r.path), ["product/3"]);
+  // An answer "out of stock" is not kept either.
+  const gone = fakeSite({ intercept: ({ path }) => (path === "product/3" ? json({ product: { productId: 3, productName: "Икра", restInformation: { isAvailable: false } } }) : undefined) });
+  for (let i = 0; i < 2; i++) await gone.shop.products(["1", "3"]);
+  assert.deepEqual(gone.seen.filter((r) => r.path.startsWith("product/")).map((r) => r.path), ["product/1", "product/3", "product/3"]);
 });

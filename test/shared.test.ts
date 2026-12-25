@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LoginRequired, NotAttempted, ShopError, Unreachable } from "../src/errors.js";
-import { clean, day, each, eachQuery, realBarcodes } from "../src/stores/shared.js";
+import { clean, day, each, eachQuery, realBarcodes, eachOrder } from "../src/stores/shared.js";
 
 test("one failed query keeps the others, all failed is an error", async () => {
   const results = await eachQuery(["a", "b"], async (q) => {
@@ -26,6 +26,7 @@ test("after a lost connection the rest is not asked", async () => {
 
 test("site text loses control characters and length, dates are in Minsk time", () => {
   assert.equal(clean("a\u0000b\u001b[31m\nc", 5), "a b […");
+  assert.equal(clean("Мол\u200bоко\u202e\u{E0041}\u{E0042} 1\u00a0л"), "Молоко 1\u00a0л");
   assert.equal(day("2026-11-08T22:30:00Z"), "2026-11-09");
   assert.equal(day(undefined), undefined);
 });
@@ -73,4 +74,16 @@ test("a lost connection stops what nobody has asked yet, also when several are a
 
 test("codes given by a store itself are not barcodes", () => {
   assert.deepEqual(realBarcodes(["4810319015246", "4810319015246", "46024756", "2200012345678", "02200012345678", "20012345", "00012345", "12345", null, undefined]), ["4810319015246", "46024756"]);
+});
+
+test("a lost connection keeps the orders already read and stops asking", async () => {
+  const asked: number[] = [];
+  const read = (lostAt: number) => eachOrder([1, 2, 3], () => "2026-12-24", async (n) => {
+    asked.push(n);
+    if (n === lostAt) throw new Unreachable("green");
+    return { goodsTotal: n };
+  });
+  assert.deepEqual((await read(2)).map((o) => o.error?.slice(0, 23) ?? o.goodsTotal), [1, "Green is not responding", "Green is not responding"]);
+  assert.deepEqual(asked, [1, 2]);
+  await assert.rejects(read(1), Unreachable);
 });

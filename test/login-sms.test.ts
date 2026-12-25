@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { ShopError, Unreachable } from "../src/errors.js";
-import { resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
+import { openerFor, resetCooldown, sessionFrom, SMS_SITES, smsLogin, type SmsSite } from "../src/login/sms.js";
 import { phoneDigits } from "../src/login/sms-page.js";
 
 // The login timer never keeps the process alive by itself; here nothing else does.
 const keepAlive = setInterval(() => {}, 1_000);
 after(() => clearInterval(keepAlive));
+
+test("the page is opened by a program with a full path, not by one from the current folder", { skip: process.platform !== "win32" }, () => {
+  const [program, args] = openerFor("http://127.0.0.1:1/x");
+  assert.match(program, /^[A-Z]:\\.*\\System32\\cmd\.exe$/i);
+  assert.equal(args.at(-1), "http://127.0.0.1:1/x");
+});
 
 test("phone numbers are sent in the form the site uses", () => {
   assert.equal(SMS_SITES.gippo.phone("+375 (29) 123-45-67"), "+375291234567");

@@ -295,3 +295,9 @@ test("an address is chosen with the store of its zone, pickup becomes delivery",
   await express.shop.chooseAddress("7");
   assert.equal(express.writes()[0]!.body.deliveryTypeId, "express");
 });
+
+test("the next page starts after the products of this one", async () => {
+  const { shop, seen } = fakeSite();
+  await shop.search(["а"], { ...options, page: 3 });
+  assert.equal(seen.find((s) => s.path === "SEARCH")!.query.get("offset"), "10");
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Blocked, LoginRequired, NotAttempted, ShopError, SiteChanged, Unreachable } from "../src/errors.js";
+import { EdostavkaApi } from "../src/stores/edostavka-api.js";
 import { GIPPO } from "../src/stores/gippo.js";
 import { GREEN } from "../src/stores/green.js";
 import { SiteApi } from "../src/stores/site-api.js";
@@ -27,6 +28,19 @@ test("a login never reaches another host or a public request", async () => {
     ["green-dostavka.by", "Authorization=secret", undefined],
     ["app.willesden.by", undefined, "Bearer secret"],
   ]);
+});
+
+test("every request has a time limit, and an endless answer is cut off", async () => {
+  const limits: unknown[] = [];
+  const fetchFn = (async (_: URL, init: RequestInit) => (limits.push(init.signal), new Response("{}", { headers: { "set-cookie": "apiToken=guest" } }))) as unknown as typeof fetch;
+  await new SiteApi(GIPPO, () => "t", fetchFn).call("GET", "self");
+  await new EdostavkaApi(() => "t", fetchFn, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 }).call("GET", "basket");
+  assert.deepEqual(limits.map((s) => s instanceof AbortSignal), [true, true]);
+
+  let sent = 0;
+  const endless = (async () => new Response(new ReadableStream({ pull: (c) => { sent++; c.enqueue(new Uint8Array(1_000_000)); } }))) as unknown as typeof fetch;
+  await assert.rejects(new SiteApi(GIPPO, () => "t", endless).call("GET", "self"), Unreachable);
+  assert.ok(sent < 20, String(sent));
 });
 
 test("each kind of bad answer has its own error", async () => {

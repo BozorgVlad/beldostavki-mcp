@@ -12,7 +12,7 @@ interface RawProduct {
   /** The range of a pack for goods sold by weight; for others a size that the name lacks, or nothing useful. */
   packagingInfo?: string;
   isAdult?: boolean;
-  price?: { discountedPrice?: number; basePrice?: number; measurePrice?: string | number };
+  price?: { discountedPrice?: number | null; basePrice?: number; measurePrice?: string | number };
   restInformation?: { isAvailable?: boolean; deliveryCountMax?: number };
   quantityInfo?: { quantityInBasket?: number; quantityInOrder?: number; startOrderFrom?: number; division?: number; measure?: string };
   legalInfo?: { trademarkName?: string; manufacturerName?: string; countryOfManufacture?: string };
@@ -47,7 +47,7 @@ function toQuantity(p: RawProduct, amount: number | null | undefined): number | 
 /** "Сыр Классический, 45%, " and "200 г" come apart: the site joins them on its pages. */
 function nameOf(p: RawProduct): string {
   const size = !byWeight(p) && /\d/.test(p.packagingInfo ?? "") ? p.packagingInfo : "";
-  return clean(`${p.productName ?? ""} ${size}`.replace(/\s+/g, " ").replace(/[\s,]+$/, ""), 200) ?? `Product ${p.productId}`;
+  return clean(`${p.productName ?? ""} ${size}`.slice(0, 1_000).replace(/\s+/g, " ").replace(/[\s,]+$/, ""), 200) ?? `Product ${p.productId}`;
 }
 
 /** Cards and carts say "Цена за 1 кг. 9,20 р."; search gives a bare "9.2", whose unit follows from the size. */
@@ -64,7 +64,9 @@ function unitPriceOf(raw: string | number | undefined, price: number | undefined
 
 function toProduct(p: RawProduct): Product {
   const id = String(number("edostavka", p.productId, "productId"));
-  const { price, quantityInfo: q } = p;
+  const { price: prices, quantityInfo: q } = p;
+  // A missing price is not a zero.
+  const price = prices?.discountedPrice ?? undefined;
   const weight = byWeight(p);
   const pack = weight ? q?.division || undefined : undefined;
   const range = weight ? parseRange(p.packagingInfo) : undefined;
@@ -74,13 +76,13 @@ function toProduct(p: RawProduct): Product {
     id,
     name,
     brand: clean(p.legalInfo?.trademarkName, 100),
-    price: price?.discountedPrice,
-    oldPrice: price?.basePrice && price.discountedPrice && price.basePrice > price.discountedPrice ? price.basePrice : undefined,
+    price,
+    oldPrice: prices?.basePrice && price && prices.basePrice > price ? prices.basePrice : undefined,
     byWeight: weight,
     packKg: pack,
     packMinKg: range && pack && range.min < pack ? range.min : undefined,
-    packPrice: pack && price?.discountedPrice !== undefined ? round2(price.discountedPrice * pack) : undefined,
-    unitPrice: weight ? undefined : unitPriceOf(price?.measurePrice, price?.discountedPrice, name),
+    packPrice: pack && price !== undefined ? round2(price * pack) : undefined,
+    unitPrice: weight ? undefined : unitPriceOf(prices?.measurePrice, price, name),
     minQuantity: min && Math.ceil(min),
     step: weight ? 1 : q?.division,
     maxQuantity: max && Math.floor(max),
@@ -97,7 +99,7 @@ function reviewsView({ ratings = {}, reviews = [] }: RawReviews = {}) {
   const stars = [5, 4, 3, 2, 1].map((n) => [n, ratings[`rating${n}Count`] ?? 0] as const).filter(([, count]) => count);
   return {
     ratingsByStars: stars.length ? Object.fromEntries(stars) : undefined,
-    latestReviews: reviews.filter((r) => r.review?.trim()).map((r) => ({ rating: r.rating, date: day(r.reviewDate), text: clean(r.review, 300) })),
+    latestReviews: reviews.filter((r) => r.review?.trim()).slice(0, 10).map((r) => ({ rating: r.rating, date: day(r.reviewDate), text: clean(r.review, 300) })),
   };
 }
 
@@ -188,16 +190,17 @@ export class Edostavka implements Store {
    * One request for each product, and the site may need seconds for it. Products of a search made in the
    * last minutes need none: the search holds the same fields, and an agent compares what it has just found.
    * The cards are cached too, so a call that ran out of time goes on where it stopped when it is repeated.
+   * What was out of stock is asked again: it may be back, and it cannot be put into a cart on an old answer.
    */
   async products(ids: string[], signal?: AbortSignal) {
     // Asked before the cards: one of them may find that a refused login works again, but the cached prices are a guest's.
     const guest = this.api.asGuest;
-    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).map((p) => [String(p.productId), p]));
-    const products = await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, true)).product));
+    const known = new Map(this.api.cached<RawSearch>("search/full").flatMap((r) => r?.listing?.products ?? []).filter((p) => p.restInformation?.isAvailable).map((p) => [String(p.productId), p]));
+    const products = await each(ids, async (id) => toProduct(known.get(id) ?? (await this.#card(id, signal, (card) => card?.product?.restInformation?.isAvailable)).product));
     return { products, note: guest ? GUEST : await this.#note(signal) };
   }
 
-  async #card(id: string, signal?: AbortSignal, cache = false): Promise<{ product: RawProduct; review?: RawReviews | undefined }> {
+  async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review?: RawReviews | undefined }> {
     const { product, review } = await found("edostavka", this.api.call<{ product?: RawProduct; review?: RawReviews }>("GET", `product/${id}`, { guest: true, cache, signal }));
     if (!product) throw new SiteChanged("edostavka", "no product");
     return { product, review };
