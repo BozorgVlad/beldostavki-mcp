@@ -116,10 +116,11 @@ export async function waitUntilReady(
  * The user signs in and sets the address by hand in a separate, temporary
  * browser profile; only the apiToken cookie is kept. The token is never printed.
  */
-export async function loginEdostavka(signal: AbortSignal): Promise<void> {
+export async function loginEdostavka(signal: AbortSignal, switching = false): Promise<void> {
   const pausedUntil = readPause();
   if (pausedUntil > Date.now()) throw new Blocked("edostavka", pausedUntil);
-  const known = await tokenWithoutAddress();
+  // The saved login stays in use until another one works.
+  const known = switching ? undefined : await tokenWithoutAddress();
   mkdirSync(sessions.edostavka.dir, { recursive: true, mode: 0o700 });
   removeOldProfiles();
   const profile = mkdtempSync(join(sessions.edostavka.dir, PROFILE_PREFIX));

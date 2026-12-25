@@ -22,11 +22,13 @@ const READ_MS = 45_000;
 /** Before the 30 seconds of waiting for a login, so that both fit into a minute. */
 const SIGNED_IN_MS = 15_000;
 
+const OLD_LOGIN = "This login was saved earlier, so no window was opened. Signing in on the site in a browser does not change it: for another account call login with switchAccount.";
+
 /** Aborted when this process is asked to stop, so a login window does not outlive it. */
 const stopping = new AbortController();
 const shops = { edostavka: new Edostavka(), gippo: new Gippo(), green: new Green() } satisfies Record<StoreName, Store>;
 const attempts: Record<StoreName, LoginAttempt> = {
-  edostavka: new LoginAttempt(() => loginEdostavka(stopping.signal)),
+  edostavka: new LoginAttempt((_, switching) => loginEdostavka(stopping.signal, switching)),
   gippo: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.gippo, stopping.signal, onUrl)),
   green: new LoginAttempt((onUrl) => smsLogin(SMS_SITES.green, stopping.signal, onUrl)),
 };
@@ -147,7 +149,7 @@ function createServer(enabled: StoreName[]) {
           "candidates are not counted: pick one and call again, or leave the item out. Only an empty candidates list means that nothing similar was found. " +
           "Compare stores by common, which has only the items found in every store. split takes each item where it is cheapest, without substitutes and card prices, weighed goods by price per kg: weigh it against the number of deliveries. " +
           "When something is not_attempted, repeat the same call, unless the store says stopped. sum may change after weighing when approx. goodsTotalWithCard needs the loyalty card. " +
-          "Totals are without bags and delivery; delivery is as in get_cart. To put the picks into a cart, use update_cart.",
+          "Totals are without bags and delivery.",
         inputSchema: z.object({
           items: z
             .array(
@@ -196,7 +198,7 @@ function createServer(enabled: StoreName[]) {
         "Sets the final quantity of products in the cart of one store: 0 removes, everything else in the cart stays. Use it only when the user wants that, with all products in one call. " +
         "done is what the cart really holds now. Tell the user about problems, otherChanges, unavailable and warning. adjusted means the store took another quantity. " +
         "For not_attempted repeat the same call: it writes only what is missing. For unknown call get_cart first. " +
-        "goodsTotal includes the otherItems that were not in this call. The user checks out at cartUrl.",
+        "goodsTotal includes the otherItems that were not in this call.",
       inputSchema: z.object({
         store,
         items: z
@@ -231,16 +233,16 @@ function createServer(enabled: StoreName[]) {
         "The user types the phone number and code there: never ask for them in the chat. " +
         when("edostavka", "In edostavka the user also sets the delivery address in that window. ") +
         "Waits up to 30 seconds. On status waiting, give the user the url if there is one and call again. On signed_in, repeat the first action.",
-      inputSchema: z.object({ store }),
+      inputSchema: z.object({ store, switchAccount: z.boolean().default(false).describe("Only for another account than the saved one") }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    ({ store: name }) =>
+    ({ store: name, switchAccount }) =>
       askOne(async () => {
         const attempt = attempts[name];
-        const done = (!attempt.active && (await shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)))) || (await attempt.wait());
-        if (!done) return { store: name, status: "waiting", url: attempt.url, next: "The user is still signing in. Call login again." };
+        const login = await attempt.signIn(() => shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)), switchAccount);
+        if (login === "waiting") return { store: name, status: "waiting", url: attempt.url, next: "The user is still signing in. Call login again." };
         if (name === "edostavka") shops.edostavka.forgetSearches();
-        return { store: name, status: "signed_in" };
+        return { store: name, status: "signed_in", note: login === "saved" ? OLD_LOGIN : undefined };
       }),
   );
 

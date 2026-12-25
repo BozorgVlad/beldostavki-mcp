@@ -25,6 +25,38 @@ test("repeated calls join one login instead of opening more windows", async () =
   assert.equal(attempt.active, false);
 });
 
+test("a switch that ended between calls is reported and opens no second window", async () => {
+  const opened: boolean[] = [];
+  let finish = () => {};
+  const attempt = new LoginAttempt((_, switching) => (opened.push(switching), new Promise((resolve) => (finish = resolve))), 20, 200);
+  assert.equal(await attempt.wait(true), false);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(attempt.active, true);
+  assert.equal(await attempt.wait(true), true);
+  assert.deepEqual(opened, [true]);
+  // Heard once, so the next switch is a new one.
+  assert.equal(await attempt.wait(true), false);
+  finish();
+  await new Promise((r) => setTimeout(r, 250));
+  // Nobody asked for a long time: this is no longer news.
+  assert.equal(attempt.active, false);
+  assert.equal(await attempt.wait(true), false);
+  assert.equal(opened.length, 3);
+});
+
+test("a saved login is enough, unless the user wants another account", async () => {
+  const opened: boolean[] = [];
+  const attempt = new LoginAttempt(async (_, switching) => void opened.push(switching), 20);
+  const signIn = (saved: boolean, switching: boolean) => attempt.signIn(async () => saved, switching);
+  assert.deepEqual([await signIn(true, false), opened.length], ["saved", 0]);
+  assert.deepEqual([await signIn(true, true), await signIn(false, false)], ["new", "new"]);
+  assert.deepEqual(opened, [true, false]);
+  // While a switch is going on, a call without the word joins it, though the old login still works.
+  const slow = new LoginAttempt(() => new Promise(() => {}), 20);
+  assert.deepEqual([await slow.signIn(async () => true, true), await slow.signIn(async () => true, false)], ["waiting", "waiting"]);
+});
+
 test("a login that failed between calls is reported before a new window opens", async () => {
   let opened = 0;
   let fail = (_: Error) => {};
