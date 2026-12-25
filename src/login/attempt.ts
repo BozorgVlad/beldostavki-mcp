@@ -10,6 +10,8 @@ export class LoginAttempt {
   #failure: unknown;
   /** Until when a success is news that no call has heard yet. */
   #newsUntil = 0;
+  /** Whether the last login was started to change the account. */
+  #switched = false;
   /** The page of the running login, when it has one. */
   url: string | undefined;
 
@@ -24,10 +26,15 @@ export class LoginAttempt {
     return Boolean(this.#running || this.#failure || Date.now() < this.#newsUntil);
   }
 
-  /** "saved" means that a login from before still works, so nothing was opened. */
-  async signIn(signedIn: () => Promise<boolean>, switching: boolean): Promise<"saved" | "new" | "waiting"> {
-    if (!switching && !this.active && (await signedIn())) return "saved";
-    return (await this.wait(switching)) ? "new" : "waiting";
+  /**
+   * "saved" means that a login from before still works, so nothing was opened. "joined" means that a switch was asked
+   * for, but what ended is a login that had started without it: it may be the old account.
+   */
+  async signIn(signedIn: () => Promise<boolean>, switching: boolean): Promise<"saved" | "new" | "joined" | "waiting"> {
+    // Asked twice, because a switch may start while the site answers.
+    if (!switching && !this.active && (await signedIn()) && !this.active) return "saved";
+    if (!(await this.wait(switching))) return "waiting";
+    return switching && !this.#switched ? "joined" : "new";
   }
 
   /** Starts a login or joins the current one. False means it is still going on. */
@@ -38,6 +45,7 @@ export class LoginAttempt {
     // So is a success: a switch is asked again with the same words, and must not open one more window.
     const succeeded = Date.now() < this.#newsUntil;
     if (!failure && !succeeded) {
+      if (!this.#running) this.#switched = switching;
       // The promise carries the failure, so every waiting call learns about it.
       this.#running ??= this.run((url) => (this.url = url), switching)
         .then(() => void (this.#newsUntil = Date.now() + this.newsMs), (e: unknown) => (this.#failure = e))

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { openBrowser } from "../src/login/browser.js";
 import { Blocked, Unreachable, WindowClosed } from "../src/errors.js";
 import type { AccountState } from "../src/stores/edostavka.js";
@@ -52,6 +53,19 @@ test("a saved login is enough, unless the user wants another account", async () 
   assert.deepEqual([await signIn(true, false), opened.length], ["saved", 0]);
   assert.deepEqual([await signIn(true, true), await signIn(false, false)], ["new", "new"]);
   assert.deepEqual(opened, [true, false]);
+  // A switch that meets a login started without it says so, and the next one opens a window of its own.
+  const windows: boolean[] = [];
+  const mixed = new LoginAttempt(async (_, switching) => { windows.push(switching); await sleep(60); }, 20);
+  assert.equal(await mixed.signIn(async () => false, false), "waiting");
+  await sleep(80);
+  assert.equal(await mixed.signIn(async () => true, true), "joined");
+  assert.equal(await mixed.signIn(async () => true, true), "waiting");
+  await sleep(80);
+  assert.equal(await mixed.signIn(async () => true, true), "new");
+  assert.deepEqual(windows, [false, true]);
+  // A switch that starts while the site is asked about the old login is not overlooked.
+  const late = new LoginAttempt(() => new Promise(() => {}), 20);
+  assert.equal(await late.signIn(async () => (void late.signIn(async () => true, true), true), false), "waiting");
   // While a switch is going on, a call without the word joins it, though the old login still works.
   const slow = new LoginAttempt(() => new Promise(() => {}), 20);
   assert.deepEqual([await slow.signIn(async () => true, true), await slow.signIn(async () => true, false)], ["waiting", "waiting"]);

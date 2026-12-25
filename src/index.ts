@@ -23,6 +23,7 @@ const READ_MS = 45_000;
 const SIGNED_IN_MS = 15_000;
 
 const OLD_LOGIN = "This login was saved earlier, so no window was opened. Signing in on the site in a browser does not change it: for another account call login with switchAccount.";
+const JOINED_LOGIN = "This is the end of a login that had started before the switch was asked for. If it is not the wanted account, call login with switchAccount again.";
 
 /** Aborted when this process is asked to stop, so a login window does not outlive it. */
 const stopping = new AbortController();
@@ -242,7 +243,7 @@ function createServer(enabled: StoreName[]) {
         const login = await attempt.signIn(() => shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)), switchAccount);
         if (login === "waiting") return { store: name, status: "waiting", url: attempt.url, next: "The user is still signing in. Call login again." };
         if (name === "edostavka") shops.edostavka.forgetSearches();
-        return { store: name, status: "signed_in", note: login === "saved" ? OLD_LOGIN : undefined };
+        return { store: name, status: "signed_in", note: login === "saved" ? OLD_LOGIN : login === "joined" ? JOINED_LOGIN : undefined };
       }),
   );
 
