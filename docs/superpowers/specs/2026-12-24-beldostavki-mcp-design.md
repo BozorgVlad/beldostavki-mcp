@@ -349,6 +349,7 @@ A new package: Node.js 22+, TypeScript, the same dependencies (`@modelcontextpro
 | `src/lock.ts` | lock between processes |
 | `src/time.ts` | time limits |
 | `src/errors.ts` | errors the model can act on |
+| `manifest.json`, `scripts/release.mjs` | the bundle for Claude Desktop and the package for `npm install -g` |
 
 Saved logins stay where they are (`~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`), so nobody has to sign in again.
 

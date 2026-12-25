@@ -4,29 +4,43 @@ One local MCP server for three Belarusian grocery deliveries: Edostavka (Evroopt
 
 This is an unofficial project. The stores do not support it and can change their sites at any time.
 
-## Status
-
-Everything below works. The three separate servers are no longer needed. Do not connect one of them to a store that this server fills too: they do not know its lock.
-
 ## Install
 
-Node.js 22 or newer.
+### Claude Desktop
+
+1. Download [beldostavki-mcp.mcpb](https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/download/beldostavki-mcp.mcpb).
+2. Open the file and press Install. If it does not open, drag it into Settings, Extensions in Claude.
+
+Nothing else is needed: Claude Desktop brings its own Node.js. For a new version, install the new file the same way.
+
+### Claude Code
+
+With [Node.js](https://nodejs.org) 22 or newer:
 
 ```bash
-git clone https://github.com/BozorgVlad/beldostavki-mcp.git
-cd beldostavki-mcp
-npm install
-npm run build
-claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src/index.js"
+npm install -g https://github.com/BozorgVlad/beldostavki-mcp/releases/latest/download/beldostavki-mcp.tgz
+claude mcp add --scope user beldostavki -- beldostavki-mcp
 ```
 
-Other clients start the same command: `node <path>/beldostavki-mcp/dist/src/index.js`.
+For a new version, run the first line again and restart Claude. Any other MCP client starts the same command, `beldostavki-mcp`.
 
 To use only some stores, add `--stores`:
 
 ```bash
-claude mcp add --scope user beldostavki -- node "<path>/beldostavki-mcp/dist/src/index.js" --stores gippo,green
+claude mcp add --scope user beldostavki -- beldostavki-mcp --stores gippo,green
 ```
+
+## First steps
+
+Just ask, in any language. Search works at once. For carts and past orders the agent opens a window where you sign in to the store yourself.
+
+- «Найди творог 5% во всех магазинах, где дешевле за килограмм?»
+- «Вот список: молоко, гречка, яйца, сыр. Где выгоднее с доставкой?»
+- «Повтори мой последний заказ из Green, но без хлеба»
+- «Собери в Gippo продукты для борща на четверых, сначала покажи список»
+- «Верни корзину, как была»
+
+Then open the store's site and check out there.
 
 ## Tools
 
@@ -47,7 +61,7 @@ Only `update_cart`, `set_delivery_address` and `login` change anything in a stor
 
 ## Signing in
 
-Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is not found, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
+Search works without a login. Signing in to Edostavka needs Chrome or Edge; if it is in an unusual place, set its path in `CHROME_PATH`. For carts and orders the agent calls `login`, and a page or a browser window opens on your computer. Your phone number and SMS code go to the store only; the agent never sees them.
 
 Logins are kept in your home folder and shared with the separate servers: `~/.edostavka-mcp`, `~/.gippo-market-mcp`, `~/.greendostavka-mcp`. To sign out, delete the file inside. To use another account, ask the agent to switch it: signing in on the site in your own browser changes nothing here.
 
@@ -82,8 +96,16 @@ Edostavka sometimes shows a browser check or limits requests. The server then le
 ## Development
 
 ```bash
-npm test       # builds into dist-test and leaves dist alone
-npm run build  # builds dist, which the clients start from
+git clone https://github.com/BozorgVlad/beldostavki-mcp.git
+cd beldostavki-mcp
+npm install
+npm test         # builds into dist-test and leaves dist alone
+npm run build    # builds dist; a client can start it with: node <path>/dist/src/index.js
+npm run release  # makes the two files of a release in out/
 ```
+
+For a release, set the same version in `package.json`, `manifest.json` and `src/server.ts`, then attach both files from `out/` to a GitHub release. Their names never change, so the links above always lead to the latest one.
+
+The three separate servers that came before this one are no longer needed. Do not connect one of them to a store that this server fills too: they do not know its lock.
 
 The [design](docs/superpowers/specs/2026-12-24-beldostavki-mcp-design.md) has the rules the server follows and a table of the source files. The plans it was built from are in the git history only.

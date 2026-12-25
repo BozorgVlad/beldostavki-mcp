@@ -1,16 +1,24 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ShopError, WindowClosed } from "../errors.js";
 
+/** Where Chrome and Edge are usually installed: every place for Chrome first. */
+export function browserPaths(platform = process.platform, env = process.env): string[] {
+  const [roots, paths] =
+    platform === "win32"
+      ? [[env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA], ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"]]
+      : platform === "darwin"
+        ? [["/Applications", join(homedir(), "Applications")], ["Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]]
+        : [["/usr/bin"], ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"]];
+  return paths.flatMap((p) => roots.flatMap((r) => (r ? [join(r, p)] : [])));
+}
+
 function findBrowser(): string {
-  // ponytail: Windows paths only, set CHROME_PATH elsewhere.
-  const roots = [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA];
-  const paths = ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"];
-  const candidates = [process.env.CHROME_PATH, ...paths.flatMap((p) => roots.map((r) => r && join(r, p)))];
-  const found = candidates.find((p) => p && existsSync(p));
+  const found = [process.env.CHROME_PATH, ...browserPaths()].find((p) => p && existsSync(p));
   if (!found) throw new ShopError("Chrome or Edge was not found. Set its path in the CHROME_PATH variable.");
   return found;
 }

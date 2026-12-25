@@ -1,14 +1,16 @@
 {
   "name": "beldostavki-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "Unofficial local MCP server for Edostavka, Gippo and Green: search and carts, no checkout",
   "type": "module",
   "bin": { "beldostavki-mcp": "dist/src/index.js" },
+  "files": ["dist/src"],
   "scripts": {
     "build": "tsc --noEmit && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "test": "node -e \"fs.rmSync('dist-test', { recursive: true, force: true })\" && tsc --outDir dist-test && node --test dist-test/test/*.test.js"
+    "test": "node -e \"fs.rmSync('dist-test', { recursive: true, force: true })\" && tsc --outDir dist-test && node --test dist-test/test/*.test.js",
+    "release": "node scripts/release.mjs"
   },
   "engines": { "node": ">=22" },
   "dependencies": {

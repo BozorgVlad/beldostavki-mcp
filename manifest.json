@@ -1,0 +1,19 @@
+{
+  "manifest_version": "0.3",
+  "name": "beldostavki",
+  "display_name": "Beldostavki: Edostavka, Gippo, Green",
+  "version": "0.2.0",
+  "description": "Search, compare and fill carts in three Belarusian grocery deliveries. It cannot place or pay for an order.",
+  "long_description": "An unofficial local server for Edostavka (Evroopt), Gippo and Green. Ask Claude to find products, compare a shopping list, repeat a past order or fill a cart. You sign in to a store yourself in your own browser, and check out on the store's site. The stores do not support this extension.",
+  "author": { "name": "BozorgVlad", "url": "https://github.com/BozorgVlad" },
+  "repository": { "type": "git", "url": "https://github.com/BozorgVlad/beldostavki-mcp.git" },
+  "support": "https://github.com/BozorgVlad/beldostavki-mcp/issues",
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "dist/src/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/dist/src/index.js"] }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["win32", "darwin", "linux"], "runtimes": { "node": ">=22" } }
+}

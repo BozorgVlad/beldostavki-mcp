@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -88,3 +88,10 @@ test("a server without Edostavka does not mention it", { timeout: 20_000 }, () =
     const { tools } = await request("tools/list", {});
     assert.doesNotMatch(JSON.stringify(tools), /edostavka|evroopt|green/i);
   }));
+
+test("every file of a release names the same version", () => {
+  const root = join(import.meta.dirname, "../..");
+  const version = (file: string) => JSON.parse(readFileSync(join(root, file), "utf8")).version;
+  const [own] = /(?<=version: ")[^"]+/.exec(readFileSync(join(root, "src/server.ts"), "utf8"))!;
+  assert.deepEqual([version("manifest.json"), version("package-lock.json"), own], Array(3).fill(version("package.json")));
+});

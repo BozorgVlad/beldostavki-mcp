@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openBrowser } from "../src/login/browser.js";
+import { browserPaths, openBrowser } from "../src/login/browser.js";
 import { Blocked, Unreachable, WindowClosed } from "../src/errors.js";
 import type { AccountState } from "../src/stores/edostavka.js";
 import { LoginAttempt } from "../src/login/attempt.js";
@@ -163,6 +163,13 @@ test("a window closed before the login saves nothing", async () => {
   const { done, saved } = fakeWindow(["signed_out"]);
   await assert.rejects(done, /nobody signed in/);
   assert.deepEqual(saved, []);
+});
+
+test("Chrome is looked for before Edge on every system", () => {
+  const plain = (paths: string[]) => paths.map((p) => p.replaceAll("\\", "/"));
+  assert.deepEqual(plain(browserPaths("win32", { PROGRAMFILES: "C:/P", LOCALAPPDATA: "C:/L" })), ["C:/P/Google/Chrome/Application/chrome.exe", "C:/L/Google/Chrome/Application/chrome.exe", "C:/P/Microsoft/Edge/Application/msedge.exe", "C:/L/Microsoft/Edge/Application/msedge.exe"]);
+  assert.equal(plain(browserPaths("darwin"))[0], "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+  assert.equal(plain(browserPaths("linux"))[0], "/usr/bin/google-chrome");
 });
 
 test("a browser that cannot start is not reported as a closed window", async () => {
