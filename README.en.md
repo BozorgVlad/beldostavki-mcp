@@ -151,7 +151,7 @@ To order, sign in on the site with the same phone number as here, or you will se
 
 ### Several programs at once
 
-Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. That works on Windows only. On other systems two copies can overwrite each other's changes in Green. Your own browser and phone are never locked out.
+Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. This was checked on Windows and macOS, not yet on Linux. Your own browser and phone are never locked out.
 
 ### Files on your computer
 
@@ -163,6 +163,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 | `preferences.json` | your rules and approved substitutes, shared by all agents on this computer |
 | `carts-<store>.json` | the last carts |
 | `gippo-ids.txt` | the short ids that the agent gets instead of Gippo's long ones. Without the file the agent has to search again, and pairs with Gippo products are not recognised until it has |
+| `<store>.lock` | an empty file, on macOS only: keeps two programs from changing one cart at the same time |
 
 ## Limits
 
