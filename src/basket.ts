@@ -383,7 +383,7 @@ export async function compareBasket(
   const answers = await Promise.all(
     [...shops].map(async ([store, shop]): Promise<[StoreName, Side | Failure]> => {
       try {
-        return [store, await priced(store, shop, items, known, signal, pricingMs)];
+        return [store, await priced(store, shop.forOneComparison?.() ?? shop, items, known, signal, pricingMs)];
       } catch (e) {
         return [store, failure(e)];
       }
