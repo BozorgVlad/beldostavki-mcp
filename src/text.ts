@@ -13,8 +13,10 @@ export function cell(value: unknown): string {
 }
 
 /** The fields that at least one row has, in the order of the rows. */
-export const columnsOf = (rows: object[]): string[] => [...new Set(rows.flatMap((row) => Object.entries(row).flatMap(([name, value]) => (cell(value) ? [name] : []))))];
-export const rowText = (columns: string[], row: object): string => columns.map((name) => cell((row as Fields)[name])).join("|").replace(/\|+$/, "");
+export const columnsOf = (rows: object[]): string[] => [...new Set(rows.flatMap((row) => filled(row).map(([name]) => name)))];
+const filled = (row: object) => Object.entries(row).filter(([, value]) => cell(value));
+export const rowText = (columns: string[], row: object): string =>
+  columns.map((name) => cell((row as Fields)[name])).join("|").replace(/\|+$/, "");
 const table = (rows: object[], columns = columnsOf(rows)) => [columns.join("|"), ...rows.map((row) => rowText(columns, row))];
 
 /**
@@ -25,24 +27,34 @@ export function asText(answer: object): string {
   const lines: string[] = [];
   for (const [name, value] of Object.entries(answer)) {
     if (value === undefined) continue;
-    if (!isRows(value)) {
-      const list = Array.isArray(value) && value.every((v) => typeof v !== "object");
-      lines.push(`${name}: ${list ? value.map((v) => cell(v).replaceAll(";", ",")).join("; ") || "none" : value === null ? "null" : cell(value)}`);
-      continue;
-    }
-    const inner = Object.keys(value.find((row) => Object.values(row).some(isRows)) ?? {}).find((key) => value.some((row) => isRows(row[key])));
-    if (!inner) {
-      lines.push(`${name}:`, ...table(value));
-      continue;
-    }
-    const columns = columnsOf(value.flatMap((row) => (isRows(row[inner]) ? row[inner] : [])));
-    lines.push(`${name}, each with its ${inner} (${columns.join("|")}):`);
-    for (const { [inner]: rows, ...rest } of value) {
-      const about = Object.entries(rest).flatMap(([key, v]) => (cell(v) ? [`${key}: ${cell(v)}`] : [])).join(", ");
-      lines.push(`- ${about}${isRows(rows) ? "" : Array.isArray(rows) ? `, ${inner}: none` : ""}`, ...(isRows(rows) ? rows.map((row) => rowText(columns, row)) : []));
-    }
+    if (isRows(value)) lines.push(...listText(name, value));
+    else lines.push(`${name}: ${valueText(value)}`);
   }
   return lines.join("\n");
+}
+
+function valueText(value: unknown): string {
+  if (value === null) return "null";
+  const isList = Array.isArray(value) && value.every((v) => typeof v !== "object");
+  return isList ? value.map((v) => cell(v).replaceAll(";", ",")).join("; ") || "none" : cell(value);
+}
+
+function innerList(things: Fields[]): string | undefined {
+  const first = things.find((thing) => Object.values(thing).some(isRows)) ?? {};
+  return Object.keys(first).find((key) => things.some((thing) => isRows(thing[key])));
+}
+
+function listText(name: string, things: Fields[]): string[] {
+  const inner = innerList(things);
+  if (!inner) return [`${name}:`, ...table(things)];
+  const columns = columnsOf(things.flatMap(({ [inner]: rows }) => (isRows(rows) ? rows : [])));
+  const lines = [`${name}, each with its ${inner} (${columns.join("|")}):`];
+  for (const { [inner]: rows, ...rest } of things) {
+    const about = filled(rest).map(([key, value]) => `${key}: ${cell(value)}`).join(", ");
+    if (isRows(rows)) lines.push(`- ${about}`, ...rows.map((row) => rowText(columns, row)));
+    else lines.push(Array.isArray(rows) ? `- ${about}, ${inner}: none` : `- ${about}`);
+  }
+  return lines;
 }
 
 /** What a change of a cart did. Things that need only an id or share one reason are told in one line. */
@@ -52,13 +64,18 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
   const { store, ...totals } = rest as Fields;
   /** The agent may have never seen what was removed because it was not in the list. */
   const named = ({ id, name }: { id: string; name?: string }) => [id, name].filter(Boolean).join(" ");
+  const separator = waiting.some((p) => !p.requested) ? ", " : " ";
+  const notAttempted = reasons.map((reason) => {
+    const ids = waiting.filter((p) => p.reason === reason).map((p) => (p.requested ? p.id : named(p)));
+    return { reason, ids: ids.join(separator) };
+  });
   return asText({
     store,
     done: orNothing(done.filter((d) => d.quantity)),
     removed: orNothing(done.filter((d) => !d.quantity && d.was !== 0).map(named)),
     notInCart: orNothing(done.filter((d) => !d.quantity && d.was === 0).map(named)),
     problems: orNothing(problems.filter((p) => p.status !== "not_attempted")),
-    not_attempted: orNothing(reasons.map((reason) => ({ reason, ids: waiting.filter((p) => p.reason === reason).map((p) => (p.requested ? p.id : named(p))).join(waiting.some((p) => !p.requested) ? ", " : " ") }))),
+    not_attempted: orNothing(notAttempted),
     ...totals,
   });
 }
@@ -66,13 +83,16 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
 interface Basket { stores: Record<string, object>; compared?: object[]; split?: object; notSaved?: string }
 /** A comparison. The items that were looked for and not found share one line. */
 export function basketText({ stores, ...all }: Basket): string {
-  const nothing = (n: NotPicked) => n.candidates?.length === 0;
+  const foundNothing = (n: NotPicked) => n.candidates?.length === 0;
   const short = Object.entries(stores).map(([name, store]) => {
     const { notPicked = [], ...rest } = store as { notPicked?: NotPicked[] };
-    return [name, { ...rest, notPicked: orNothing(notPicked.filter((n) => !nothing(n))), nothingSimilar: orNothing(notPicked.filter(nothing).map((n) => n.item)) }];
+    const others = notPicked.filter((n) => !foundNothing(n));
+    return [name, { ...rest, notPicked: orNothing(others), nothingSimilar: orNothing(notPicked.filter(foundNothing).map((n) => n.item)) }];
   });
-  return [storesText(Object.fromEntries(short)), ...(all.split || all.notSaved ? ["# all stores", asText(all)] : [])].join("\n");
+  const lines = [storesText(Object.fromEntries(short))];
+  if (all.split || all.notSaved) lines.push("# all stores", asText(all));
+  return lines.join("\n");
 }
 
-/** The answers of several stores, each under its name. */
-export const storesText = (stores: Record<string, object>): string => Object.entries(stores).map(([store, answer]) => `# ${store}\n${asText(answer)}`).join("\n");
+export const storesText = (stores: Record<string, object>): string =>
+  Object.entries(stores).map(([store, answer]) => `# ${store}\n${asText(answer)}`).join("\n");

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
-import { apart, createMemory, merge } from "../src/remembered.js";
+import { createMemory, merge, withoutWrong } from "../src/remembered.js";
 
 test("pairs join, and a later one replaces what it contradicts", () => {
   const known = merge([], [{ gippo: "a", green: "1" }, { gippo: "b", green: "2" }]);
@@ -45,6 +45,6 @@ test("pairs are kept in a file, a damaged file is as good as none", () => {
 
 test("a pair that turned out wrong is forgotten with all that was joined to it", () => {
   const known = [{ gippo: "a", green: "1", edostavka: "7" }, { gippo: "b", green: "2" }];
-  assert.deepEqual(apart(known, [{ gippo: "a", green: "1" }]), [{ gippo: "b", green: "2" }]);
-  assert.deepEqual(apart(known, [{ gippo: "a", green: "2" }]), known);
+  assert.deepEqual(withoutWrong(known, [{ gippo: "a", green: "1" }]), [{ gippo: "b", green: "2" }]);
+  assert.deepEqual(withoutWrong(known, [{ gippo: "a", green: "2" }]), known);
 });

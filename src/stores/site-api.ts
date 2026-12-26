@@ -68,9 +68,9 @@ export class SiteApi {
     if (!guest && url.origin !== new URL(base).origin) throw new Error(`login for ${url.origin}`);
     const session = guest ? undefined : this.getSession();
     if (!guest && !session) throw new LoginRequired(store);
-    for (const [k, v] of Object.entries(query)) {
-      if (Array.isArray(v)) for (const x of v) url.searchParams.append(`${k}[]`, String(x));
-      else if (v !== undefined) url.searchParams.set(k, String(v));
+    for (const [name, value] of Object.entries(query)) {
+      if (Array.isArray(value)) for (const one of value) url.searchParams.append(`${name}[]`, String(one));
+      else if (value !== undefined) url.searchParams.set(name, String(value));
     }
 
     let res: Response;

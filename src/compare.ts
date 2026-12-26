@@ -18,7 +18,6 @@ export interface Choice {
   approved?: boolean;
 }
 export type Source = "remembered" | "barcode" | "approved";
-/** What each store that answered can sell. */
 export type Choices = Map<StoreName, Choice[]>;
 
 /** Why this much of a product cannot be ordered now. */
@@ -34,18 +33,22 @@ export function problem(p: Product, quantity: number): string | undefined {
 }
 
 /** Not rounded, for comparing. */
-const exactCost = ({ product: p, quantity }: Choice, price = p.price!, packKg = p.packKg!) => price * (p.byWeight ? packKg : 1) * quantity;
+const exactCost = ({ product: p, quantity }: Choice, price = p.price!, packKg = p.packKg!) =>
+  price * (p.byWeight ? packKg : 1) * quantity;
 const cost = (...args: Parameters<typeof exactCost>) => round2(exactCost(...args));
 const add = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0);
 export const sum = (numbers: number[]) => round2(add(numbers));
 
-/** A product and how much of it. */
 export type Much = Pick<Choice, "product" | "quantity">;
-export function amountOf({ product: p, quantity }: Much): Content | undefined {
-  const one = !p.byWeight ? contentOf(p) : p.packKg ? ({ amount: p.packKg * 1000, unit: "g" } as const) : undefined;
+export function amountOf({ product, quantity }: Much): Content | undefined {
+  const one = product.byWeight ? weighedPack(product) : contentOf(product);
   return one && { unit: one.unit, amount: one.amount * quantity };
 }
-const amountText = ({ amount, unit }: Content) => (unit === "pc" ? `${amount} pcs` : `${round3(amount / 1000)} ${unit === "g" ? "kg" : "l"}`);
+const weighedPack = ({ packKg }: Product): Content | undefined => (packKg ? { amount: packKg * 1000, unit: "g" } : undefined);
+function amountText({ amount, unit }: Content): string {
+  if (unit === "pc") return `${amount} pcs`;
+  return `${round3(amount / 1000)} ${unit === "g" ? "kg" : "l"}`;
+}
 /** By how much to multiply `a` to get as much as `b`. Undefined when the amounts are unknown or in different units. */
 function timesTo(a: Much, b: Much): number | undefined {
   const [from, to] = [amountOf(a), amountOf(b)];
@@ -58,17 +61,18 @@ export function sameAmount(product: Product, wanted: Much): number | undefined {
   return product.byWeight === wanted.product.byWeight ? wanted.quantity : undefined;
 }
 
-/** How a product differs from the wanted one, as far as names and sizes tell. */
 function differences(c: Choice, wanted: Much) {
-  const [is, was] = [c.product, wanted.product];
-  const [amount, wantedAmount, times] = [amountOf(c), amountOf(wanted), timesTo(c, wanted)];
+  const times = timesTo(c, wanted);
   const otherAmount = times !== undefined && Math.abs(times - 1) > 0.01;
-  const [percent, wantedPercent] = [parsePercent(is.name), parsePercent(was.name)];
+  const percent = parsePercent(c.product.name);
+  const wantedPercent = parsePercent(wanted.product.name);
+  const otherPercent = percent !== undefined && wantedPercent !== undefined && percent !== wantedPercent;
+  // Stores may name one brand in two ways: the agent has seen that in its own picks, but not in a remembered pair.
+  const otherBrand = (c.match !== "exact" || c.source === "remembered") && isOtherBrand(wanted.product, c.product);
   const found = [
-    otherAmount && `${amountText(amount!)}, wanted ${amountText(wantedAmount!)}`,
-    percent !== undefined && wantedPercent !== undefined && percent !== wantedPercent && `${percent}%, wanted ${wantedPercent}%`,
-    // Stores may name one brand in two ways: the agent has seen that in its own picks, but not in a remembered pair.
-    (c.match !== "exact" || c.source === "remembered") && isOtherBrand(was, is) && `brand ${is.brand}, wanted ${was.brand}`,
+    otherAmount && `${amountText(amountOf(c)!)}, wanted ${amountText(amountOf(wanted)!)}`,
+    otherPercent && `${percent}%, wanted ${wantedPercent}%`,
+    otherBrand && `brand ${c.product.brand}, wanted ${wanted.product.brand}`,
   ].filter(Boolean);
   return { differs: orNothing(found)?.join("; "), sumSameAmount: otherAmount ? round2(exactCost(c) * times) : undefined };
 }
@@ -109,31 +113,32 @@ export function feeFor(goods: number, terms: Delivery | null | undefined) {
   if (!terms) return {};
   const { price, freeFrom, minOrder, express } = terms;
   const lacks = (minimums: number[] | undefined) => round2(Math.max(0, (minimums?.[0] ?? 0) - goods));
-  const usual = price !== undefined || freeFrom !== undefined || minOrder !== undefined;
-  const missing = lacks(usual ? minOrder : express?.minOrder);
+  const hasUsual = price !== undefined || freeFrom !== undefined || minOrder !== undefined;
+  const missing = lacks(hasUsual ? minOrder : express?.minOrder);
+  const byUsual = hasUsual && !missing;
   const fee = freeFrom !== undefined && goods >= freeFrom ? 0 : price;
+  const usualPrice = byUsual ? fee : undefined;
   // Too little for the usual delivery, or there is none now.
-  const byExpress = (missing || !usual) && express?.price !== undefined && !lacks(express.minOrder);
-  const deliveryPrice = byExpress ? express.price : missing ? undefined : fee;
-  const usualWay = usual && !missing;
+  const byExpress = !byUsual && express?.price !== undefined && !lacks(express.minOrder);
+  const deliveryPrice = byExpress ? express.price : usualPrice;
   return {
     deliveryPrice,
     express: byExpress ? true : undefined,
     belowMinOrder: missing || undefined,
     // Some slots ask for more than the cheapest one does.
-    someSlotsNeed: (usualWay && lacks(minOrder?.slice(-1))) || undefined,
-    toFreeDelivery: usualWay && fee && freeFrom !== undefined ? round2(freeFrom - goods) : undefined,
+    someSlotsNeed: (byUsual && lacks(minOrder?.slice(-1))) || undefined,
+    toFreeDelivery: usualPrice && freeFrom !== undefined ? round2(freeFrom - goods) : undefined,
     withDelivery: deliveryPrice === undefined ? undefined : round2(goods + deliveryPrice),
   };
 }
 
-const notExact = (list: Choice[]) => orNothing(list.filter((c) => c.match !== "exact").map((c) => c.item));
+const isExact = (c: Choice) => c.match === "exact";
+const notExact = (list: Choice[]) => orNothing(list.filter((c) => !isExact(c)).map((c) => c.item));
 /** Found or picked, the user has agreed to it, amount included. */
 const agreed = (c: Choice) => c.source === "approved" || Boolean(c.approved);
 /** In whole kopecks: nobody pays less than one. */
 const differ = (a: number, b: number) => round2(a) - round2(b);
 
-/** Every way to choose some of them, or none. */
 const groups = <T>(all: T[]): T[][] => all.reduce<T[][]>((sets, one) => [...sets, ...sets.map((set) => [...set, one])], [[]]);
 
 /**
@@ -142,24 +147,169 @@ const groups = <T>(all: T[]): T[][] => all.reduce<T[][]>((sets, one) => [...sets
  */
 export function compared(items: string[], choices: Choices, wanted: Map<string, Much>) {
   return groups([...choices.keys()]).filter((stores) => stores.length > 1).flatMap((stores) => {
-    const shared = items.flatMap((item) => {
-      const found = stores.flatMap((store) => choices.get(store)!.find((c) => c.item === item) ?? []);
-      return found.length === stores.length ? [found] : [];
-    });
-    const row = (goods: string, list: Choice[][]) => {
-      const unknown: string[] = [];
-      const sums = list.map((found) => {
-        const times = found.map((c) => timesTo(c, wanted.get(c.item) ?? found[0]!));
-        // All or none, or the sums would be for different amounts.
-        const alike = times.every((t) => t !== undefined);
-        if (!alike) unknown.push(found[0]!.item);
-        return found.map((c, i) => exactCost(c) * (alike ? times[i]! : 1));
-      });
-      return { stores: stores.join(", "), goods, items: list.length, ...Object.fromEntries(stores.map((store, i) => [store, sum(sums.map((one) => one[i]!))])), amountsUnknown: orNothing(unknown)?.join("; ") };
-    };
-    const same = shared.filter((found) => found.every((c) => c.match === "exact"));
-    return [...(same.length ? [row("same", same)] : []), ...(shared.length > same.length ? [row("with substitutes", shared)] : [])];
+    const shared = items
+      .map((item) => stores.map((store) => choices.get(store)!.find((c) => c.item === item)))
+      .filter((found) => found.every((c) => c !== undefined));
+    const same = shared.filter((found) => found.every(isExact));
+    return [
+      ...(same.length ? [comparedRow("same", stores, same, wanted)] : []),
+      ...(shared.length > same.length ? [comparedRow("with substitutes", stores, shared, wanted)] : []),
+    ];
   });
+}
+
+/** `shared` has for each item its choices in the order of `stores`. */
+function comparedRow(goods: string, stores: StoreName[], shared: Choice[][], wanted: Map<string, Much>) {
+  const amountsUnknown: string[] = [];
+  const costs = shared.map((found) => {
+    const times = found.map((c) => timesTo(c, wanted.get(c.item) ?? found[0]!));
+    // All or none, or the sums would be for different amounts.
+    const comparable = times.every((t) => t !== undefined);
+    if (!comparable) amountsUnknown.push(found[0]!.item);
+    return found.map((c, i) => exactCost(c) * (comparable ? times[i]! : 1));
+  });
+  const sums = stores.map((store, i) => [store, sum(costs.map((ofItem) => ofItem[i]!))]);
+  return {
+    stores: stores.join(", "),
+    goods,
+    items: shared.length,
+    ...Object.fromEntries(sums),
+    amountsUnknown: orNothing(amountsUnknown)?.join("; "),
+  };
+}
+
+/** One way to get an item. `price` is not rounded, and recounted to the wanted amount where that is possible. */
+interface Offer { store: StoreName; choice: Choice; price: number }
+interface Market {
+  stores: StoreName[];
+  terms: Terms;
+  pools: Offer[][];
+}
+interface Plan {
+  /** One offer for each item. In a plan that lacks nothing they go in the order of `pools`. */
+  taken: Offer[];
+  parts: { store: StoreName; list: Choice[]; goodsTotal: number; fee: ReturnType<typeof feeFor> }[];
+  /** How many stores would not take so small an order. */
+  refused: number;
+  /** With the known delivery prices. */
+  price: number;
+}
+
+function offersFor(item: string, choices: Choices, wanted: Much | undefined) {
+  const all = [...choices].flatMap(([store, list]) => list.filter((c) => c.item === item).map((choice) => ({ store, choice })));
+  const real = all.filter(({ choice }) => isExact(choice) || agreed(choice));
+  const pool = real.length ? real : all;
+  // Packs differ between stores, so the smaller one must not win.
+  const times = pool.map(({ choice }) => timesTo(choice, wanted ?? pool[0]!.choice));
+  // An amount that the user agreed to stands for the wanted one, even if its size is unknown.
+  const comparable = pool.every(({ choice }, i) => times[i] !== undefined || (wanted && agreed(choice)));
+  const offers = pool.map(({ store, choice }, i): Offer => ({ store, choice, price: exactCost(choice) * ((comparable && times[i]) || 1) }));
+  return { item, offers, amountsUnknown: !comparable && pool.length > 1 };
+}
+
+function planOf({ stores, terms }: Market, taken: Offer[]): Plan {
+  const parts = stores.flatMap((store) => {
+    const list = taken.filter((offer) => offer.store === store).map((offer) => offer.choice);
+    if (!list.length) return [];
+    const { goodsTotal } = totals(list);
+    return [{ store, list, goodsTotal, fee: feeFor(goodsTotal, terms.get(store)) }];
+  });
+  return {
+    taken,
+    parts,
+    refused: parts.filter(({ fee }) => fee.belowMinOrder && fee.deliveryPrice === undefined).length,
+    price: add(taken.map((offer) => offer.price)) + add(parts.map(({ fee }) => fee.deliveryPrice ?? 0)),
+  };
+}
+
+const cheaperOffer = (a: Offer, b: Offer) => differ(a.price, b.price) || Number(!isExact(a.choice)) - Number(!isExact(b.choice));
+function cheapestIn(stores: StoreName[], market: Market): Plan {
+  const taken = market.pools.flatMap((pool) => pool.filter((offer) => stores.includes(offer.store)).toSorted(cheaperOffer).slice(0, 1));
+  return planOf(market, taken);
+}
+
+const deliveryUnknown = (plan: Plan) => plan.parts.filter(({ fee }) => fee.deliveryPrice === undefined).map(({ store }) => store);
+const substitutes = (plan: Plan) => plan.taken.filter((offer) => !isExact(offer.choice)).length;
+const byPrice = (a: Plan, b: Plan) =>
+  a.refused - b.refused ||
+  deliveryUnknown(a).length - deliveryUnknown(b).length ||
+  differ(a.price, b.price) ||
+  a.parts.length - b.parts.length ||
+  substitutes(a) - substitutes(b) ||
+  a.price - b.price;
+
+const hasItem = (plan: Plan, item: string) => plan.taken.some((offer) => offer.choice.item === item);
+
+/** Sums that differ by less are equal: adding prices is not exact in floating point. */
+const TINY = 1e-9;
+/** The plan with enough goods moved to a store to reach this sum there, those that cost the least more first. */
+function filledUpTo(level: number, store: StoreName, { taken }: Plan, market: Market): Plan | undefined {
+  const moves = taken
+    .flatMap((from, i) =>
+      market.pools[i]!
+        .filter((to) => to.store === store && from.store !== store)
+        .map((to) => ({ i, to, goods: cost(to.choice), extra: to.price - from.price })),
+    )
+    .sort((a, b) => a.extra / a.goods - b.extra / b.goods);
+
+  let need = level - add(taken.filter((offer) => offer.store === store).map((offer) => cost(offer.choice)));
+  const enough: typeof moves = [];
+  for (const move of moves) {
+    if (need <= TINY) break;
+    need -= move.goods;
+    enough.push(move);
+  }
+  if (need > TINY) return undefined;
+
+  // The last one may have made some of the others needless.
+  const kept: typeof moves = [];
+  for (const move of enough.toSorted((a, b) => b.extra - a.extra)) {
+    if (move.extra > 0 && need + move.goods < TINY) need += move.goods;
+    else kept.push(move);
+  }
+  return planOf(market, taken.map((offer, i) => kept.find((move) => move.i === i)?.to ?? offer));
+}
+
+/** Moves goods between the stores while that saves more on the delivery than they cost more. */
+function improved(plan: Plan, market: Market): Plan {
+  const oneMoved = plan.taken.flatMap((from, i) =>
+    market.pools[i]!.filter((to) => to !== from).map((to) => planOf(market, plan.taken.with(i, to))),
+  );
+  const filled = [...market.terms].flatMap(([store, terms]) => {
+    const levels = [terms?.freeFrom, terms?.minOrder?.[0], terms?.express?.minOrder?.[0]];
+    return levels.flatMap((level) => (level && filledUpTo(level, store, plan, market)) || []);
+  });
+  const [next] = [...oneMoved, ...filled].sort(byPrice);
+  return next && byPrice(next, plan) < 0 ? improved(next, market) : plan;
+}
+
+/** Cheaper even if what it lacks cost as much as in the best plan. Perhaps not with its delivery, when that is unknown. */
+function beats(plan: Plan, best: Plan): boolean {
+  const lacking = best.taken.filter((offer) => !hasItem(plan, offer.choice.item));
+  return plan.refused <= best.refused && differ(plan.price + add(lacking.map((offer) => offer.price)), best.price) < 0;
+}
+
+/** The store with the most items, if buying in it alone is worth telling next to the best plan. */
+function singleStorePlan(best: Plan, market: Market): Plan | undefined {
+  return market.stores
+    .map((store) => cheapestIn([store], market))
+    .filter((plan) => plan.taken.length && (best.parts.length > 1 || beats(plan, best)))
+    .sort((a, b) => b.taken.length - a.taken.length || byPrice(a, b))[0];
+}
+
+function singleStoreView(plan: Plan, items: string[], choices: Choices) {
+  const { store, list, goodsTotal, fee } = plan.parts[0]!;
+  const lacking = items.filter((item) => !hasItem(plan, item));
+  const isSold = (item: string) => choices.get(store)!.some((c) => c.item === item);
+  return {
+    store,
+    goodsTotal,
+    ...fee,
+    deliveryUnknown: orNothing(deliveryUnknown(plan)),
+    substitutes: notExact(list),
+    missing: orNothing(lacking.filter((item) => !isSold(item))),
+    onlySubstitute: orNothing(lacking.filter(isSold)),
+  };
 }
 
 /**
@@ -168,81 +318,31 @@ export function compared(items: string[], choices: Choices, wanted: Map<string, 
  * ponytail: goods are moved to reach a free delivery or a minimum order one store at a time, which can miss a slightly cheaper way.
  */
 export function split(items: string[], choices: Choices, terms: Terms = new Map(), wanted: Map<string, Much> = new Map()) {
-  const amountsUnknown: string[] = [];
-  const offers = items.map((item) => {
-    const all = [...choices].flatMap(([store, list]) => list.filter((c) => c.item === item).map((c) => ({ store, c })));
-    const real = all.filter(({ c }) => c.match === "exact" || agreed(c));
-    const pool = real.length ? real : all;
-    // Packs differ between stores, so the smaller one must not win.
-    const want = wanted.get(item);
-    const times = pool.map(({ c }) => timesTo(c, want ?? pool[0]!.c));
-    // An amount that the user agreed to stands for the wanted one, even if its size is unknown.
-    const alike = times.every((t, i) => t !== undefined || (want && agreed(pool[i]!.c)));
-    if (!alike && pool.length > 1) amountsUnknown.push(item);
-    return pool.map((o, i) => ({ ...o, price: exactCost(o.c) * ((alike && times[i]) || 1) }));
-  });
-  const sold = offers.filter((pool) => pool.length);
-  type Offer = (typeof sold)[number][number];
-  const planOf = (taken: Offer[]) => {
-    const parts = [...choices.keys()].flatMap((store) => {
-      const list = taken.filter((o) => o.store === store).map((o) => o.c);
-      if (!list.length) return [];
-      const { goodsTotal } = totals(list);
-      return [{ store, list, goodsTotal, fee: feeFor(goodsTotal, terms.get(store)) }];
-    });
-    const refused = parts.filter(({ fee }) => fee.belowMinOrder && fee.deliveryPrice === undefined).length;
-    return { taken, parts, refused, price: add(taken.map((o) => o.price)) + add(parts.map((p) => p.fee.deliveryPrice ?? 0)) };
-  };
-  type Plan = ReturnType<typeof planOf>;
-  /** All that these stores have, each item where it is cheapest. */
-  const planFor = (stores: StoreName[]) =>
-    planOf(sold.flatMap((pool) => pool.filter((o) => stores.includes(o.store)).toSorted((a, b) => differ(a.price, b.price) || Number(a.c.match !== "exact") - Number(b.c.match !== "exact")).slice(0, 1)));
-  const substitutes = (plan: Plan) => notExact(plan.taken.map((o) => o.c))?.length ?? 0;
-  const unknown = (plan: Plan) => orNothing(plan.parts.filter((p) => p.fee.deliveryPrice === undefined).map((p) => p.store));
-  const unpriced = (plan: Plan) => unknown(plan)?.length ?? 0;
-  const byPrice = (a: Plan, b: Plan) => a.refused - b.refused || unpriced(a) - unpriced(b) || differ(a.price, b.price) || a.parts.length - b.parts.length || substitutes(a) - substitutes(b) || a.price - b.price;
-  const lacks = (plan: Plan) => items.filter((item) => !plan.taken.some((o) => o.c.item === item));
-
-  /** The plan with enough goods moved to a store to reach this sum there, those that cost the least more first. */
-  const filled = ({ taken }: Plan, store: StoreName, level: number): Plan[] => {
-    let need = level - add(taken.filter((o) => o.store === store).map((o) => cost(o.c)));
-    const moves = taken
-      .flatMap((from, i) => sold[i]!.filter((to) => to.store === store && from.store !== store).map((to) => ({ i, to, goods: cost(to.c), extra: to.price - from.price })))
-      .sort((a, b) => a.extra / a.goods - b.extra / b.goods);
-    const used = moves.filter(({ goods }) => need > 1e-9 && ((need -= goods), true));
-    if (need > 1e-9) return [];
-    // The last one may have made some of the others needless.
-    const kept = used.toSorted((a, b) => b.extra - a.extra).filter(({ goods, extra }) => !(extra > 0 && need + goods < 1e-9 && ((need += goods), true)));
-    return [planOf(taken.map((o, i) => kept.find((m) => m.i === i)?.to ?? o))];
-  };
-  /** Moves goods between the stores while that saves more on the delivery than they cost more. */
-  const improved = (plan: Plan): Plan => {
-    const single = plan.taken.flatMap((from, i) => sold[i]!.filter((to) => to !== from).map((to) => planOf(plan.taken.with(i, to))));
-    const full = [...terms].flatMap(([store, t]) => [t?.freeFrom, t?.minOrder?.[0], t?.express?.minOrder?.[0]].flatMap((level) => (level ? filled(plan, store, level) : [])));
-    const [next] = [...single, ...full].sort(byPrice);
-    return next && byPrice(next, plan) < 0 ? improved(next) : plan;
-  };
+  const found = items.map((item) => offersFor(item, choices, wanted.get(item)));
+  const market: Market = { stores: [...choices.keys()], terms, pools: found.map(({ offers }) => offers).filter((pool) => pool.length) };
 
   // A plan has to have all that can be bought at all, and all the stores together do.
-  const best = groups([...choices.keys()]).map(planFor).filter((p) => p.taken.length === sold.length).map(improved).sort(byPrice)[0]!;
-  /** Cheaper even if what it lacks cost as much as in the best plan. Perhaps not with its delivery, when that is unknown. */
-  const beatsBest = (plan: Plan) => plan.refused <= best.refused && differ(plan.price + add(best.taken.filter((o) => lacks(plan).includes(o.c.item)).map((o) => o.price)), best.price) < 0;
-  const [single] = [...choices.keys()]
-    .map((store) => planFor([store]))
-    .filter((plan) => plan.taken.length && (best.parts.length > 1 || beatsBest(plan)))
-    .sort((a, b) => b.taken.length - a.taken.length || byPrice(a, b));
+  const best = groups(market.stores)
+    .map((stores) => cheapestIn(stores, market))
+    .filter((plan) => plan.taken.length === market.pools.length)
+    .map((plan) => improved(plan, market))
+    .sort(byPrice)[0]!;
+  const single = singleStorePlan(best, market);
 
-  const alone = single?.parts[0];
-  const has = (item: string) => choices.get(alone!.store)!.some((c) => c.item === item);
-  const goodsTotal = sum(best.parts.map((p) => p.goodsTotal));
+  const goodsTotal = sum(best.parts.map((part) => part.goodsTotal));
+  const unknown = orNothing(deliveryUnknown(best));
+  const storeViews = best.parts.map(({ store, list, goodsTotal, fee: { withDelivery, ...fee } }) => [
+    store,
+    { goodsTotal, ...fee, items: list.map((c) => c.item), substitutes: notExact(list) },
+  ]);
   return {
     goodsTotal,
-    withDelivery: unknown(best) ? undefined : round2(goodsTotal + add(best.parts.map((p) => p.fee.deliveryPrice!))),
-    deliveryUnknown: unknown(best),
+    withDelivery: unknown ? undefined : round2(goodsTotal + add(best.parts.map(({ fee }) => fee.deliveryPrice!))),
+    deliveryUnknown: unknown,
     deliveries: best.parts.length,
-    stores: Object.fromEntries(best.parts.map(({ store, list, goodsTotal, fee: { withDelivery, ...fee } }) => [store, { goodsTotal, ...fee, items: list.map((c) => c.item), substitutes: notExact(list) }])),
-    missing: orNothing(lacks(best)),
-    amountsUnknown: orNothing(amountsUnknown),
-    singleStore: alone && { store: alone.store, goodsTotal: alone.goodsTotal, ...alone.fee, deliveryUnknown: unknown(single), substitutes: notExact(alone.list), missing: orNothing(lacks(single).filter((item) => !has(item))), onlySubstitute: orNothing(lacks(single).filter(has)) },
+    stores: Object.fromEntries(storeViews),
+    missing: orNothing(items.filter((item) => !hasItem(best, item))),
+    amountsUnknown: orNothing(found.filter((one) => one.amountsUnknown).map((one) => one.item)),
+    singleStore: single && singleStoreView(single, items, choices),
   };
 }

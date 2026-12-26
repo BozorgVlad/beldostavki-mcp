@@ -111,7 +111,6 @@ export interface SearchResult {
   results: QueryResult[];
 }
 
-/** What became of one item of a batch. */
 export type Outcome<T> = { value: T } | { error: ShopError };
 
 export interface Store {

@@ -6,7 +6,10 @@ const LATIN: Record<string, string> = {
   т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "i", ь: "", э: "e", ю: "iu", я: "ia", і: "i", ў: "u", y: "i",
 };
 /** "Махеевъ" and "Maheev" become equal, and so do "Слуцкий" and "Слуцкi". */
-const plain = (s: string) => [...s.toLowerCase()].map((c) => LATIN[c] ?? c).join("").replace(/[^a-z0-9]/g, "").replace(/(.)\1+/g, "$1");
+function plain(s: string): string {
+  const latin = [...s.toLowerCase()].map((c) => LATIN[c] ?? c).join("");
+  return latin.replace(/[^a-z0-9]/g, "").replace(/(.)\1+/g, "$1");
+}
 
 /** One name may contain the other: "Савушкин" and "Савушкин продукт". */
 function sameBrand(a: string, b: string): boolean {
@@ -40,21 +43,38 @@ export function mayBeSame(a: Product, b: Product): boolean {
 const inName = (brand: string, p: Product) => plain(brand).length > 3 && plain(p.name).includes(plain(brand));
 
 /** True only when both brands are known and neither product names the other's. */
-export const isOtherBrand = (a: Product, b: Product): boolean => Boolean(a.brand && b.brand) && !sameBrand(a.brand!, b.brand!) && !inName(a.brand!, b) && !inName(b.brand!, a);
+export function isOtherBrand(a: Product, b: Product): boolean {
+  if (!a.brand || !b.brand) return false;
+  return !sameBrand(a.brand, b.brand) && !inName(a.brand, b) && !inName(b.brand, a);
+}
 
-const stems = (p: Product) => new Set(`${p.brand ?? ""} ${p.name}`.split(/[^\p{L}]+/u).filter((w) => w.length > 3).map((w) => plain(w).slice(0, 5)));
+const lettersOnly = (text: string) => text.split(/[^\p{L}]+/u);
+const stem = (word: string) => plain(word).slice(0, 5);
+const stems = (p: Product) => new Set(lettersOnly(`${p.brand ?? ""} ${p.name}`).filter((word) => word.length > 3).map(stem));
 function sharedWords(a: Product, b: Product): number {
   const words = stems(a);
   return [...stems(b)].filter((w) => words.has(w)).length;
 }
 
+/** "Лук" and "Лук репчатый" share the main word. */
+function hasMainWord(wanted: Product, p: Product): boolean {
+  const main = stem(wordsOf(wanted)[0]);
+  return lettersOnly(p.name).some((word) => plain(word) !== "" && plain(word).startsWith(main));
+}
+
+/** Two words in common, or one if there is only one: "Сметана". A short one has to be in the name: "Чай". */
+function sharesEnoughWords(wanted: Product, p: Product): boolean {
+  const words = stems(wanted).size;
+  if (!words) return plain(p.name).includes(plain(queryFor(wanted)));
+  return sharedWords(wanted, p) >= Math.min(2, words);
+}
+
 /** Good enough to show to the agent, not to decide: another flavour of the same brand or number of pieces passes too. */
 export function isCandidate(wanted: Product, p: Product): boolean {
   if (!p.available || !isAlike(wanted, p)) return false;
-  // Weighed goods seldom have a brand, and another store may sell them in bags. "Лук" and "Лук репчатый" share the main word.
-  if (wanted.byWeight) return p.name.split(/[^\p{L}]+/u).some((word) => plain(word) !== "" && plain(word).startsWith(plain(wordsOf(wanted)[0]!).slice(0, 5)));
-  // Goods without a brand have only their words, some just one: "Сметана", or a short one: "Чай".
-  if (!wanted.brand) return !p.byWeight && (stems(wanted).size ? sharedWords(wanted, p) >= Math.min(2, stems(wanted).size) : plain(p.name).includes(plain(queryFor(wanted))));
+  // Weighed goods seldom have a brand, and another store may sell them in bags.
+  if (wanted.byWeight) return hasMainWord(wanted, p);
+  if (!wanted.brand) return !p.byWeight && sharesEnoughWords(wanted, p);
   // The same brand may be sold by weight here. That is never the same goods as a piece, only something to offer.
   return (p.brand !== undefined && sameBrand(wanted.brand, p.brand)) || inName(wanted.brand, p);
 }
@@ -73,7 +93,8 @@ function wordsOf(p: Product): [string, string] {
   // "Продукт из мяса птицы Рулет ароматный" is a "Рулет": the name itself starts with the next capital letter.
   const start = GENERIC.test(all[0] ?? "") ? all.findIndex((word, i) => i > 0 && /^["«]?\p{Lu}\p{Ll}/u.test(word)) : 0;
   const words = all.slice(Math.max(0, start));
-  const [first = words[0] ?? "", second = ""] = words.filter((word) => word.includes("%") || !/^(\d.*|к?г|гр|м?л|шт)\.?$/i.test(word));
+  const isSize = (word: string) => !word.includes("%") && /^(\d.*|к?г|гр|м?л|шт)\.?$/i.test(word);
+  const [first = words[0] ?? "", second = ""] = words.filter((word) => !isSize(word));
   return [first, second];
 }
 
@@ -81,6 +102,8 @@ function wordsOf(p: Product): [string, string] {
 export function queryFor(p: Product): string {
   const [first, second] = wordsOf(p);
   if (!p.brand) return `${first} ${second}`.trim();
+  const startsWithBrand = plain(p.brand.split(" ")[0]!) === plain(first);
   const percent = parsePercent(p.name);
-  return [plain(p.brand.split(" ")[0]!) === plain(first) ? "" : first, p.brand, percent === undefined ? "" : `${percent}%`].filter(Boolean).join(" ").slice(0, 100);
+  const words = [startsWithBrand ? "" : first, p.brand, percent === undefined ? "" : `${percent}%`];
+  return words.filter(Boolean).join(" ").slice(0, 100);
 }

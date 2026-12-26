@@ -26,7 +26,6 @@ interface CallOptions {
 }
 interface ApiOptions {
   pause?: { read: () => number; save: (until: number) => void };
-  /** Where the check cookie is kept. */
   check?: { value: string; until: number };
   /**
    * Time between the starts of two requests.
@@ -35,6 +34,8 @@ interface ApiOptions {
   intervalMs?: number;
 }
 interface Answer { status: number; ok: boolean; cookies: string[]; text: string }
+/** One request, sent in the session of the given token. A session that may be expired is not a block when it is refused. */
+type SessionRequest = (token: string, mayBeExpired?: boolean) => Promise<Answer>;
 
 /**
  * HTTP access to the site: tokens, guest session, errors. Knows nothing about products.
@@ -109,46 +110,58 @@ export class EdostavkaApi {
     const own = this.#ownToken(guest);
     const answers = this.#cache;
     const key = JSON.stringify([own, method, path, body]);
-    for (const [k, { until }] of answers) if (until <= Date.now()) answers.delete(k);
+    for (const [oldKey, { until }] of answers) if (until <= Date.now()) answers.delete(oldKey);
     const cached = cache && answers.get(key);
     if (cached) return cached.data;
     const data = await this.#request(own, method, path, { body, guest, signal });
-    if (typeof cache === "function" ? cache(data) : cache) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
+    const isKept = typeof cache === "function" ? cache(data) : cache;
+    if (isKept) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
     return data;
   }
 
+  /** With the saved login first, then for public data as a guest. */
   async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
-    const request = (token: string, mayBeExpired = false) => this.#ask(token, method, path, body, signal, mayBeExpired);
+    const request: SessionRequest = (token, mayBeExpired) => this.#ask(token, method, path, body, signal, mayBeExpired);
 
+    const refusedLately = own === this.#refused?.token && Date.now() < (this.#refused?.until ?? 0);
+    const answer = own && !(guest && refusedLately) ? await this.#requestSignedIn(own, request) : undefined;
+    if (answer && !rejected(answer)) return dataOf("edostavka", answer, messageOf);
+    if (guest) return dataOf("edostavka", await this.#requestAsGuest(request, signal), messageOf);
+
+    // Expired login or a block? If the same data is still open to guests, it is the login.
+    if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
+    // Guests are let in and this session is not. A new login would meet the same check, so it is not asked for; nor is there a reason for a pause.
+    if (answer && isCheck(answer)) throw new Blocked("edostavka");
+    throw new LoginRequired("edostavka");
+  }
+
+  /** Remembers whether the login was refused. The caller decides what a refusal means. */
+  async #requestSignedIn(own: string, request: SessionRequest): Promise<Answer> {
     // An old session, own or guest, may be refused with an HTML page too, so its refusal does not prove a block.
-    const skip = guest && own === this.#refused?.token && Date.now() < (this.#refused?.until ?? 0);
-    let answer = own && !skip ? await request(own, true) : undefined;
-    if (own && answer && rejected(answer)) {
+    const answer = await request(own, true);
+    if (rejected(answer)) {
       this.#refused = { token: own, until: Date.now() + CACHE_MS };
       // The check stays: trying an old guest session before a new one would only cost more requests.
       if (isCheck(answer)) this.#guestToken = undefined;
     }
     // It works after all: drop what was found as a guest meanwhile.
-    else if (answer && this.#refused) this.clearCache();
-    if (guest && (!answer || rejected(answer))) {
-      const cached = this.#guestToken;
-      answer = await request((this.#guestToken ??= await this.#newGuestToken(signal)), Boolean(cached));
-      // The cached guest session may have expired: open a new one once.
-      if (rejected(answer) && cached) answer = await request((this.#guestToken = await this.#newGuestToken(signal)));
-      if (rejected(answer)) {
-        this.#guestToken = undefined;
-        // Even a new visitor is refused.
-        throw this.#block();
-      }
+    else if (this.#refused) this.clearCache();
+    return answer;
+  }
+
+  async #requestAsGuest(request: SessionRequest, signal: AbortSignal | undefined): Promise<Answer> {
+    const isOldSession = Boolean(this.#guestToken);
+    this.#guestToken ??= await this.#newGuestToken(signal);
+    let answer = await request(this.#guestToken, isOldSession);
+    // The cached guest session may have expired: open a new one once.
+    if (rejected(answer) && isOldSession) {
+      this.#guestToken = await this.#newGuestToken(signal);
+      answer = await request(this.#guestToken);
     }
-    if (!answer || rejected(answer)) {
-      // Expired login or a block? If the same data is still open to guests, it is the login.
-      if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
-      // Guests are let in and this session is not. A new login would meet the same check, so it is not asked for; nor is there a reason for a pause.
-      if (answer && isCheck(answer)) throw new Blocked("edostavka");
-      throw new LoginRequired("edostavka");
-    }
-    return dataOf("edostavka", answer, messageOf);
+    if (!rejected(answer)) return answer;
+    this.#guestToken = undefined;
+    // Even a new visitor is refused.
+    throw this.#block();
   }
 
   /**
@@ -255,7 +268,6 @@ export class EdostavkaApi {
     if (signal?.aborted) throw new NotAttempted();
   }
 
-  /** One request to the API, with its body read. */
   async #fetch(url: string, init: RequestInit, signal: AbortSignal | undefined, mayBeExpired = false): Promise<Answer> {
     await this.#pace(signal);
     let answer: Answer;

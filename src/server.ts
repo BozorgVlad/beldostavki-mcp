@@ -21,13 +21,18 @@ export const READ_MS = 45_000;
 /** Before the 30 seconds of waiting for a login, so that both fit into a minute. */
 export const SIGNED_IN_MS = 15_000;
 
-const OLD_LOGIN = "This login was saved earlier, so no window was opened. Signing in on the site in a browser does not change it: for another account call login with switchAccount.";
-const JOINED_LOGIN = "This login had been started before this call. If it is not the account the user wants now, call login with switchAccount again.";
+const LOGIN_NOTES = {
+  saved: "This login was saved earlier, so no window was opened. Signing in on the site in a browser does not change it: for another account call login with switchAccount.",
+  joined: "This login had been started before this call. If it is not the account the user wants now, call login with switchAccount again.",
+  new: undefined,
+};
 
-const answer = (value: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value) }], ...(isError ? { isError } : {}) });
+function answer(value: unknown, isError = false) {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return { content: [{ type: "text" as const, text }], ...(isError ? { isError } : {}) };
+}
 const inTime = (signal: AbortSignal) => within(READ_MS, signal);
 
-/** What the user has asked for before stands where products are chosen. */
 function withRules(text: string): string {
   const { rules } = createPreferences().read();
   return rules.length ? `rules of the user: ${rules.map(cell).join("; ")}\n${text}` : text;
@@ -37,8 +42,14 @@ const earlierView = ({ id, time, goodsTotal, items }: Snapshot) => ({ id, time, 
 /** A call fails only if no store answered. */
 const noneOk = (stores: Record<string, { status: string }>) => Object.values(stores).every((s) => s.status !== "ok");
 
-/** One answer of one store, or of a comparison. */
-async function askOne<T extends object>(work: () => Promise<T>, failed: (result: T) => boolean = () => false, view: (result: T) => unknown = (result) => result) {
+const nothingDone = ({ done, problems = [] }: Awaited<ReturnType<typeof updateCart>>) =>
+  !done.length && problems.length > 0 && problems.every((p) => p.status !== "adjusted");
+
+async function askOne<T extends object>(
+  work: () => Promise<T>,
+  failed: (result: T) => boolean = () => false,
+  view: (result: T) => unknown = (result) => result,
+) {
   try {
     const result = await work();
     return answer(view(result), failed(result));
@@ -50,19 +61,22 @@ async function askOne<T extends object>(work: () => Promise<T>, failed: (result:
 export interface Shops extends Record<StoreName, Store> { edostavka: Edostavka; gippo: AddressStore; green: AddressStore }
 
 export function createServer(enabled: StoreName[], shops: Shops, attempts: Record<StoreName, LoginAttempt>, lock = withLock, infoprice?: Infoprice) {
+  type Work<T> = (shop: Store, name: StoreName) => Promise<T>;
+  async function askStore<T extends object>(name: StoreName, work: Work<T>): Promise<(T & { status: string }) | Failure> {
+    try {
+      return { status: "ok", ...(await work(shops[name], name)) };
+    } catch (e) {
+      return failure(e);
+    }
+  }
   /** Several stores in parallel. A failed one never hides the others. */
-  async function askAll<T extends object>(names: StoreName[], work: (shop: Store, name: StoreName) => Promise<T>, view: (stores: Record<string, T | Failure>) => string = storesText) {
-    const stores = Object.fromEntries(
-      await Promise.all(
-        names.map(async (name): Promise<[StoreName, (T & { status: string }) | Failure]> => {
-          try {
-            return [name, { status: "ok", ...(await work(shops[name], name)) }];
-          } catch (e) {
-            return [name, failure(e)];
-          }
-        }),
-      ),
-    );
+  async function askAll<T extends object>(
+    names: StoreName[],
+    work: Work<T>,
+    view: (stores: Record<string, T | Failure>) => string = storesText,
+  ) {
+    const answers = await Promise.all(names.map(async (name) => [name, await askStore(name, work)] as const));
+    const stores = Object.fromEntries(answers);
     return answer(view(stores), noneOk(stores));
   }
 
@@ -137,7 +151,6 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       }),
   );
 
-  // Nothing to compare with one store.
   if (enabled.length > 1) {
     server.registerTool(
       "compare_basket",
@@ -220,7 +233,8 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     ({ stores: list, earlier }, ctx) =>
       askAll(chosen(list), async (shop, name) => {
         const cart = await shop.cart(inTime(ctx.mcpReq.signal));
-        return { ...cart, ...forCheckout(shop, cart), ...(earlier ? { earlier: createSnapshots().read(name).toReversed().map(earlierView) } : {}) };
+        const current = { ...cart, ...forCheckout(shop, cart) };
+        return earlier ? { ...current, earlier: createSnapshots().read(name).toReversed().map(earlierView) } : current;
       }),
   );
 
@@ -255,7 +269,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
           if (!change && restore === undefined) throw new ShopError("There is nothing to change: give items, replace or restore.");
           return updateCart(name, shops[name], items, ctx.mcpReq.signal, { lock, snapshots: createSnapshots(), replace, restore });
         },
-        (result) => Boolean(result.problems) && !result.done.length && !result.problems?.some((p) => p.status === "adjusted"),
+        nothingDone,
         updateText,
       ),
   );
@@ -310,7 +324,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         const login = await attempt.signIn(() => shops[name].signedIn(AbortSignal.timeout(SIGNED_IN_MS)), switchAccount);
         if (login === "waiting") return { store: name, status: "waiting", url: attempt.url, next: "The user is still signing in. Call login again." };
         if (name === "edostavka") shops.edostavka.forgetSearches();
-        return { store: name, status: "signed_in", note: login === "saved" ? OLD_LOGIN : login === "joined" ? JOINED_LOGIN : undefined };
+        return { store: name, status: "signed_in", note: LOGIN_NOTES[login] };
       }),
   );
 

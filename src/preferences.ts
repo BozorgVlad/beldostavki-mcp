@@ -28,30 +28,46 @@ export interface Preferences {
 export const MAX_RULES = 30;
 const isStore = (value: unknown): value is StoreName => STORES.includes(value as StoreName);
 
+/** Undefined when it is not JSON. */
+function readFile(file: string): unknown {
+  try {
+    // Editors on Windows may put a byte order mark before the text.
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch (e) {
+    if (e instanceof SyntaxError) return undefined;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw e;
+  }
+}
+
+function asSubstitute(value: Partial<Substitute> | null | undefined): Substitute | undefined {
+  if (!value) return undefined;
+  const { store, id, take, takeId } = value;
+  const times = Number(value.times);
+  if (!isStore(store) || !isStore(take) || typeof id !== "string" || typeof takeId !== "string" || !(times > 0)) return undefined;
+  return { store, id, take, takeId, times };
+}
+
 /** What the user wants in every client: rules in their own words, and substitutes they agreed to. */
 export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "preferences.json")): Preferences {
   /** `whole` accepts no loss of what the user has written there. */
   const load = (whole: boolean): Saved => {
-    let saved: any = {};
-    try {
-      // Editors on Windows may put a byte order mark before the text.
-      saved = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-    } catch (e) {
-      if (e instanceof SyntaxError) saved = undefined;
-      else if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+    const saved = readFile(file);
     const isObject = typeof saved === "object" && saved !== null && !Array.isArray(saved);
-    const { rules = [], substitutes = [] } = isObject ? saved : {};
-    if (!isObject || (whole && !(Array.isArray(substitutes) && Array.isArray(rules) && rules.every((rule) => typeof rule === "string")))) {
-      throw new ShopError(`${file} is damaged: it has to be a JSON object with a list of texts in rules, and a list in substitutes. Nothing was saved and the file was left as it is. Ask the user to correct it, or to rename it and start without the old rules and substitutes, and then repeat the call.`);
+    const { rules = [], substitutes = [] } = (isObject ? saved : {}) as { rules?: unknown; substitutes?: unknown };
+    const isIntact = Array.isArray(substitutes) && Array.isArray(rules) && rules.every((rule) => typeof rule === "string");
+    if (!isObject || (whole && !isIntact)) {
+      throw new ShopError(
+        `${file} is damaged: it has to be a JSON object with a list of texts in rules, and a list in substitutes. ` +
+          "Nothing was saved and the file was left as it is. " +
+          "Ask the user to correct it, or to rename it and start without the old rules and substitutes, and then repeat the call.",
+      );
     }
     const list = (value: unknown): any[] => (Array.isArray(value) ? value : []);
     return {
       // More or longer ones than the tool takes are the user's own work, and are not cut.
       rules: list(rules).flatMap((rule) => (typeof rule === "string" ? (clean(rule, 2_000) ?? []) : [])),
-      substitutes: list(substitutes).flatMap((s) =>
-        isStore(s?.store) && isStore(s.take) && typeof s.id === "string" && typeof s.takeId === "string" && s.times > 0 ? [{ store: s.store, id: s.id, take: s.take, takeId: s.takeId, times: Number(s.times) }] : [],
-      ),
+      substitutes: list(substitutes).flatMap((value) => asSubstitute(value) ?? []),
     };
   };
   return {
@@ -69,8 +85,14 @@ export function createPreferences(file = join(homedir(), ".beldostavki-mcp", "pr
 /** Adds and removes rules. One to remove has to be given as it is written. */
 export function editRules(rules: string[], add: string[], remove: string[]): string[] {
   const unknown = remove.filter((rule) => !rules.includes(rule));
-  if (unknown.length) throw new ShopError(`There is no rule "${unknown[0]}". Give it exactly as in the list: ${rules.join("; ") || "it is empty"}.`);
-  const kept = [...new Set([...rules.filter((rule) => !remove.includes(rule)), ...add.flatMap((rule) => clean(rule, 200) ?? [])])];
-  if (add.length && kept.length > MAX_RULES) throw new ShopError(`There can be ${MAX_RULES} rules at most. Ask the user which ones to remove or join.`);
-  return kept;
+  if (unknown.length) {
+    throw new ShopError(`There is no rule "${unknown[0]}". Give it exactly as in the list: ${rules.join("; ") || "it is empty"}.`);
+  }
+  const kept = rules.filter((rule) => !remove.includes(rule));
+  const added = add.flatMap((rule) => clean(rule, 200) ?? []);
+  const edited = [...new Set([...kept, ...added])];
+  if (add.length && edited.length > MAX_RULES) {
+    throw new ShopError(`There can be ${MAX_RULES} rules at most. Ask the user which ones to remove or join.`);
+  }
+  return edited;
 }

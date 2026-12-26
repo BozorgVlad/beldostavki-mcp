@@ -6,21 +6,47 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ShopError, WindowClosed } from "../errors.js";
 
-/** Where Chrome and Edge are usually installed: every place for Chrome first. */
+interface Reply { id: number; result?: unknown; error?: { message: string } }
+
+function usualPlaces(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { folders: (string | undefined)[]; programs: string[] } {
+  if (platform === "win32") {
+    return {
+      folders: [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA],
+      programs: ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"],
+    };
+  }
+  if (platform === "darwin") {
+    return {
+      folders: ["/Applications", join(homedir(), "Applications")],
+      programs: ["Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+    };
+  }
+  return {
+    folders: ["/usr/bin"],
+    programs: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"],
+  };
+}
+
 export function browserPaths(platform = process.platform, env = process.env): string[] {
-  const [roots, paths] =
-    platform === "win32"
-      ? [[env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA], ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"]]
-      : platform === "darwin"
-        ? [["/Applications", join(homedir(), "Applications")], ["Google Chrome.app/Contents/MacOS/Google Chrome", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]]
-        : [["/usr/bin"], ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"]];
-  return paths.flatMap((p) => roots.flatMap((r) => (r ? [join(r, p)] : [])));
+  const { folders, programs } = usualPlaces(platform, env);
+  const knownFolders = folders.filter((folder): folder is string => Boolean(folder));
+  return programs.flatMap((program) => knownFolders.map((folder) => join(folder, program)));
 }
 
 function findBrowser(): string {
-  const found = [process.env.CHROME_PATH, ...browserPaths()].find((p) => p && existsSync(p));
+  const found = [process.env.CHROME_PATH, ...browserPaths()].find((path) => path && existsSync(path));
   if (!found) throw new ShopError("Chrome or Edge was not found. Set its path in the CHROME_PATH variable.");
   return found;
+}
+
+function startBrowser(profile: string, args: string[]): ChildProcess {
+  const flags = [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check"];
+  try {
+    return spawn(findBrowser(), [...flags, ...args], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  } catch (e) {
+    if (e instanceof ShopError) throw e;
+    throw new ShopError(`Could not start the browser: ${(e as Error).message}`);
+  }
 }
 
 /**
@@ -28,17 +54,11 @@ function findBrowser(): string {
  * pipe is closed to other processes, and the browser exits when we do.
  */
 export function openBrowser(profile: string, args: string[]) {
-  const flags = [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check"];
-  let child: ChildProcess;
-  try {
-    child = spawn(findBrowser(), [...flags, ...args], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-  } catch (e) {
-    if (e instanceof ShopError) throw e;
-    throw new ShopError(`Could not start the browser: ${(e as Error).message}`);
-  }
+  const child = startBrowser(profile, args);
+  // The browser reads commands from descriptor 3 and answers on descriptor 4.
   const input = child.stdio[3] as Writable;
   const output = child.stdio[4] as Readable;
-  const waiting = new Map<number, (reply: { result?: unknown; error?: { message: string } }) => void>();
+  const waiting = new Map<number, (reply: Reply) => void>();
   let startError: Error | undefined;
   const closed = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
@@ -54,7 +74,7 @@ export function openBrowser(profile: string, args: string[]) {
     const messages = (buffer + chunk).split("\0");
     buffer = messages.pop()!;
     for (const raw of messages) {
-      const reply = JSON.parse(raw);
+      const reply: Reply = JSON.parse(raw);
       waiting.get(reply.id)?.(reply);
       waiting.delete(reply.id);
     }
@@ -63,9 +83,13 @@ export function openBrowser(profile: string, args: string[]) {
   let lastId = 0;
   async function send<T>(method: string, params: object = {}): Promise<T> {
     const id = ++lastId;
-    const reply = new Promise<{ result?: unknown; error?: { message: string } }>((resolve) => waiting.set(id, resolve));
+    const reply = new Promise<Reply>((resolve) => waiting.set(id, resolve));
     input.write(`${JSON.stringify({ id, method, params })}\0`);
-    const answer = await Promise.race([reply, closed.then(() => "closed" as const), sleep(15_000, "silent" as const, { ref: false })]);
+    const answer = await Promise.race([
+      reply,
+      closed.then(() => "closed" as const),
+      sleep(15_000, "silent" as const, { ref: false }),
+    ]);
     waiting.delete(id);
     if (answer === "closed" && startError) throw new ShopError(`Could not start the browser: ${startError.message}`);
     if (answer === "closed") throw new WindowClosed();

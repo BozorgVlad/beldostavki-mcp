@@ -24,7 +24,11 @@ async function openPipe(name: string): Promise<Server | undefined> {
 }
 
 /** Runs the work while nobody else changes the cart, the address or the login of this store. */
-export async function withLock<T>(store: StoreName, work: () => Promise<T>, { waitMs = 15_000, signal, name = store }: { waitMs?: number; signal?: AbortSignal; name?: string } = {}): Promise<T> {
+export async function withLock<T>(
+  store: StoreName,
+  work: () => Promise<T>,
+  { waitMs = 15_000, signal, name = store }: { waitMs?: number; signal?: AbortSignal; name?: string } = {},
+): Promise<T> {
   const until = Date.now() + waitMs;
   for (;;) {
     if (signal?.aborted) throw new NotAttempted();
@@ -48,7 +52,12 @@ export async function withLock<T>(store: StoreName, work: () => Promise<T>, { wa
  * Waits for a running change of the cart, so that one change never uses two accounts.
  * The login may be given up during that wait, so `wanted` is asked last.
  */
-export async function saveLogin(store: StoreName, login: string, wanted: () => boolean = () => true, { save = sessions[store].save, name = store as string } = {}) {
+export async function saveLogin(
+  store: StoreName,
+  login: string,
+  wanted: () => boolean = () => true,
+  { save = sessions[store].save, name = store as string } = {},
+) {
   await withLock(store, async () => {
     if (wanted()) save(login);
   }, { waitMs: 60_000, name });

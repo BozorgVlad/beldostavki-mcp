@@ -48,7 +48,7 @@ function fakeStore({ goods = [], found = [], delivery = null, codes, byBarcode, 
 function fakeMemory(known: Same[] = []) {
   const added: Same[] = [];
   const wrong: Same[] = [];
-  const memory: Memory = { read: () => known, change: (found, apart) => (added.push(...found), void wrong.push(...apart)) };
+  const memory: Memory = { read: () => known, change: (found, gone) => (added.push(...found), void wrong.push(...gone)) };
   return { memory, added, wrong };
 }
 

@@ -10,10 +10,13 @@ export const orNothing = <T>(list: T[]) => (list.length ? list : undefined);
 
 /** Characters that show nothing. They could carry a text that the user does not see and the model does. */
 const INVISIBLE = /[\p{Cf}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]+/gu;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]+/g;
 /** Text written by a site: no control or invisible characters, limited length, "-" means unknown. */
 export function clean(value: unknown, max = 1_500): string | undefined {
-  const t = typeof value === "string" || typeof value === "number" ? String(value).replace(INVISIBLE, "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim() : "";
-  return t && t !== "-" ? (t.length > max ? `${t.slice(0, max)}…` : t) : undefined;
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const text = String(value).replace(INVISIBLE, "").replace(CONTROL, " ").trim();
+  if (!text || text === "-") return undefined;
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 /** A missing list means the site changed. Never show it as "nothing found". */
@@ -46,8 +49,10 @@ export async function found<T>(store: StoreName, answer: Promise<T>): Promise<T>
 /** For past orders: the store weighed the goods, so the kilograms are not a whole number of packs. */
 export const wholePacks = (packs: number | undefined) => packs && Math.max(1, Math.round(packs));
 
+const BARCODE = /^(\d{8}|\d{12,14})$/;
+const IN_STORE_CODE = /^(0?2\d{12}|[02]\d{7})$/;
 /** Codes that mean the same goods in every store. Those starting with 2, and short ones starting with 0, are given by the store itself. */
-export const realBarcodes = (codes: unknown[]) => [...new Set(codes.map(String))].filter((c) => /^(\d{8}|\d{12,14})$/.test(c) && !/^(0?2\d{12}|[02]\d{7})$/.test(c));
+export const realBarcodes = (codes: unknown[]) => [...new Set(codes.map(String))].filter((code) => BARCODE.test(code) && !IN_STORE_CODE.test(code));
 
 const minskDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Minsk" });
 /** From an ISO string or from seconds. */
@@ -64,6 +69,12 @@ export const known = (value: unknown) => (typeof value === "number" ? value : un
 
 /** The browser of the user has a login of its own. */
 export const CHECKOUT = "Tell the user to sign in at cartUrl with the same phone number as here: without that, or in another account, they see another cart or an empty one.";
+
+/** The units that Edostavka and Gippo write next to a price, as the model sees them. */
+export const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
+
+type AddressPart = string | null | undefined;
+export const addressText = (parts: AddressPart[], flat: AddressPart) => clean([...parts, flat && `кв. ${flat}`].filter(Boolean).join(", "), 300);
 
 export const NO_SAVED_ADDRESS = "There is no saved address with this id. Take the id from get_delivery_address.";
 
@@ -82,9 +93,11 @@ export async function each<I, T>(items: I[], one: (item: I) => Promise<T>, atOnc
         if (stopped) throw new NotAttempted();
         outcomes[i] = { value: await one(item) };
       } catch (e) {
-        const known = e instanceof ShopError;
-        if (!known || e instanceof Unreachable || e instanceof NotAttempted || e instanceof LoginRequired) stopped = true;
-        if (!known) throw e;
+        if (!(e instanceof ShopError)) {
+          stopped = true;
+          throw e;
+        }
+        if (e instanceof Unreachable || e instanceof NotAttempted || e instanceof LoginRequired) stopped = true;
         outcomes[i] = { error: e };
       }
     }
@@ -99,9 +112,9 @@ export async function together<I>(items: I[], request: () => Promise<unknown>): 
   return items.map(() => outcome!);
 }
 
-export const errorsOf = (outcomes: Outcome<unknown>[]) => outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
+export const errorsOf = (outcomes: Outcome<unknown>[]) => outcomes.filter((o) => "error" in o).map((o) => o.error);
 
-/** The same for searches, where nothing but failures is an error of the store. */
+/** `each` for searches, where nothing but failures is an error of the store. */
 export async function eachQuery(
   queries: string[],
   one: (query: string) => Promise<{ total?: number; correctedTo?: string; products: Product[] }>,
@@ -122,10 +135,10 @@ export async function eachOrder<T>(raw: T[], dateOf: (raw: T) => string | undefi
   // What was not asked for because the store is gone says so too.
   const lost = errors.find((e) => e instanceof Unreachable);
   if (errors[0] && errors.length === raw.length) throw lost ?? errors[0];
-  return outcomes.map((o, i) => ("value" in o ? o.value : { date: dateOf(raw[i]!), error: (o.error instanceof NotAttempted && lost ? lost : o.error).message }));
+  const reasonOf = (error: ShopError) => (error instanceof NotAttempted && lost ? lost : error).message;
+  return outcomes.map((o, i) => ("value" in o ? o.value : { date: dateOf(raw[i]!), error: reasonOf(o.error) }));
 }
 
-/** The data of an answer, or why there is none. */
 export function dataOf(store: SourceName, { status, ok, text }: { status: number; ok: boolean; text: string }, messageOf: (data: any) => unknown): unknown {
   let data: unknown;
   try {

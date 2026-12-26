@@ -36,6 +36,8 @@ export function removeOldProfiles(maxRetries?: number) {
 
 type Send = ReturnType<typeof openBrowser>["send"];
 interface Cookie { name: string; value: string; domain: string }
+/** A tab, a worker or another part of the browser. */
+interface Target { type: string; targetId: string }
 
 const accountState = (token: string) => new Edostavka(new EdostavkaApi(() => token)).accountState();
 
@@ -47,10 +49,20 @@ async function tokenWithoutAddress(): Promise<string | undefined> {
 
 /** Opens the site already signed in, so that only the address is left to fill in. */
 async function openSignedIn(send: Send, token: string) {
-  const { targetInfos } = await send<{ targetInfos: { type: string; targetId: string }[] }>("Target.getTargets");
-  await send("Storage.setCookies", { cookies: [{ name: "apiToken", value: token, url: `${SITE}/`, httpOnly: true, secure: true }] });
+  const { targetInfos: openedBefore } = await send<{ targetInfos: Target[] }>("Target.getTargets");
+  const cookie = { name: "apiToken", value: token, url: `${SITE}/`, httpOnly: true, secure: true };
+  await send("Storage.setCookies", { cookies: [cookie] });
   await send("Target.createTarget", { url: SITE });
-  for (const { type, targetId } of targetInfos) if (type === "page") await send("Target.closeTarget", { targetId });
+  for (const { type, targetId } of openedBefore) {
+    if (type === "page") await send("Target.closeTarget", { targetId });
+  }
+}
+
+async function tokenInWindow(send: Send): Promise<string | undefined> {
+  const { targetInfos } = await send<{ targetInfos: Target[] }>("Target.getTargets");
+  if (!targetInfos.some(({ type }) => type === "page")) throw new WindowClosed();
+  const { cookies } = await send<{ cookies: Cookie[] }>("Storage.getCookies");
+  return cookies.find(({ name, domain }) => name === "apiToken" && /(^|\.)edostavka\.by$/.test(domain))?.value;
 }
 
 /**
@@ -61,17 +73,26 @@ async function openSignedIn(send: Send, token: string) {
 export async function waitUntilReady(
   send: Send,
   signal: AbortSignal,
-  { state: stateOf = accountState, save = (token: string): unknown => saveLogin("edostavka", token), pollMs = 2_000, askMs = 10_000, timeoutMs = LOGIN_TIMEOUT_MS } = {},
+  {
+    state: stateOf = accountState,
+    save = (token: string): unknown => saveLogin("edostavka", token),
+    pollMs = 2_000,
+    askMs = 10_000,
+    timeoutMs = LOGIN_TIMEOUT_MS,
+  } = {},
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let token: string | undefined;
   let saved: string | undefined;
   let asked: { token: string; at: number } | undefined;
   let siteError = "";
-  const missing = () => (saved ? "no delivery address was set. The login is saved, and everything except changing the cart works." : "nobody signed in.");
+  const missing = () =>
+    saved
+      ? "no delivery address was set. The login is saved, and everything except changing the cart works."
+      : "nobody signed in.";
 
-  /** Saves a working login. True when there is an address too. */
-  const check = async (current: string): Promise<boolean> => {
+  /** True when there is an address too. */
+  const saveIfSignedIn = async (current: string): Promise<boolean> => {
     asked = { token: current, at: Date.now() };
     let state: AccountState;
     try {
@@ -85,25 +106,26 @@ export async function waitUntilReady(
       return false;
     }
     if (state === "signed_out") return false;
-    if (current !== saved) await save((saved = current));
+    if (current !== saved) {
+      saved = current;
+      await save(current);
+    }
     return state === "ready";
   };
 
   while (Date.now() < deadline) {
     await sleep(pollMs, undefined, { signal });
     try {
-      const { targetInfos } = await send<{ targetInfos: { type: string }[] }>("Target.getTargets");
-      if (!targetInfos.some((t) => t.type === "page")) throw new WindowClosed();
-      const { cookies } = await send<{ cookies: Cookie[] }>("Storage.getCookies");
-      token = cookies.find((c) => c.name === "apiToken" && /(^|\.)edostavka\.by$/.test(c.domain))?.value;
+      token = await tokenInWindow(send);
     } catch (e) {
       if (!(e instanceof WindowClosed)) throw e;
       // The user may have finished since the site was last asked.
-      if (token && (await check(token))) return;
+      if (token && (await saveIfSignedIn(token))) return;
       throw new ShopError(`The browser window was closed: ${missing()}`);
     }
-    if (!token || (asked?.token === token && Date.now() - asked.at < askMs)) continue;
-    if (await check(token)) return;
+    if (!token) continue;
+    const askedRecently = asked?.token === token && Date.now() - asked.at < askMs;
+    if (!askedRecently && (await saveIfSignedIn(token))) return;
   }
   throw new ShopError(`The login timed out: ${missing()}${siteError}`);
 }
@@ -117,18 +139,26 @@ export async function loginEdostavka(
   signal: AbortSignal,
   switching: boolean,
   onUrl: (url: string | undefined) => void,
-  steps = { pause: readPause, tokenWithoutAddress, askPage: (stop: AbortSignal, show: (url: string) => void) => smsLogin(edostavkaSms(), stop, show), openWindow },
+  steps = {
+    pause: readPause,
+    tokenWithoutAddress,
+    askPage: (stop: AbortSignal, show: (url: string) => void) => smsLogin(edostavkaSms(), stop, show),
+    openWindow,
+  },
 ): Promise<void> {
   const pausedUntil = steps.pause();
   if (pausedUntil > Date.now()) throw new Blocked("edostavka", pausedUntil);
-  let known = switching ? undefined : await ifSignedIn(steps.tokenWithoutAddress());
-  if (!known) {
-    const end = await steps.askPage(signal, onUrl);
-    // The page is gone, so nobody should be sent there.
-    onUrl(undefined);
-    if (end !== "window" && !(known = await steps.tokenWithoutAddress())) return;
-  }
-  await steps.openWindow(signal, known);
+
+  const savedToken = switching ? undefined : await ifSignedIn(steps.tokenWithoutAddress());
+  if (savedToken) return steps.openWindow(signal, savedToken);
+
+  const end = await steps.askPage(signal, onUrl);
+  // The page is gone, so nobody should be sent there.
+  onUrl(undefined);
+  if (end === "window") return steps.openWindow(signal, undefined);
+
+  const newToken = await steps.tokenWithoutAddress();
+  if (newToken) await steps.openWindow(signal, newToken);
 }
 
 /**

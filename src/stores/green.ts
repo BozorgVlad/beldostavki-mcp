@@ -1,6 +1,9 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
-import { CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number, realBarcodes, orNothing, round2, together } from "./shared.js";
+import {
+  addressText, CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number,
+  realBarcodes, orNothing, round2, together,
+} from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
 import type { AddressStore, Amount, Cart, CartLine, Delivery, DeliveryAddress, Order, Product, SearchOptions, SearchResult, Sort } from "./types.js";
 import { cartLine } from "./view.js";
@@ -11,13 +14,16 @@ export const GREEN: Site = {
   headers: {},
   auth: (session) => ({ Cookie: session }),
   // `{"errors":[{"message":"..."}]}` or `{"errors":"..."}`.
-  message: (data) => (Array.isArray(data?.errors) ? data.errors.map((e: any) => e?.message).filter((m: unknown) => typeof m === "string").join("; ") : data?.errors),
+  message: (data) => {
+    if (!Array.isArray(data?.errors)) return data?.errors;
+    const messages: unknown[] = data.errors.map((error: any) => error?.message);
+    return messages.filter((message) => typeof message === "string").join("; ");
+  },
 };
 
 /** The store the site shows to guests. */
 const DEFAULT_STORE_ID = 2;
 const SITE = "https://green-dostavka.by";
-/** Bags and other packaging. */
 const PACKAGING_CATEGORY = 905;
 
 // Only the fields we use; the site returns many more.
@@ -104,10 +110,12 @@ function toProduct(p: RawProduct): Product {
   /** One unit of quantity is one pack of about `weightStep` grams. */
   const pack = weight && p.weightStep ? p.weightStep / 1000 : undefined;
   const lightest = weight ? parseRange(p.volume)?.min : undefined;
-  const price = money(p.storeProduct?.priceWithSale ?? p.storeProduct?.price);
-  const full = money(p.storeProduct?.price);
+  const offer = p.storeProduct;
+  const price = money(offer?.priceWithSale ?? offer?.price);
+  const full = money(offer?.price);
   // The site checks the same two marks.
-  const withCard = p.storeProduct?.bonusCardDiscountSale && p.filters?.some((f) => f.key === "discount") ? money(p.storeProduct.bonusCardDiscountPrice) : undefined;
+  const hasCardPrice = offer?.bonusCardDiscountSale && p.filters?.some((f) => f.key === "discount");
+  const withCard = hasCardPrice ? money(offer.bonusCardDiscountPrice) : undefined;
   return {
     id: String(number("green", p.id, "product id")),
     name: nameOf(p),
@@ -123,14 +131,13 @@ function toProduct(p: RawProduct): Product {
     unitPrice: weight ? undefined : unitPrice(price, parseSize(p.volume) ?? parseSize(p.title)),
     maxQuantity: limitOf(p),
     bag: isBag(p) ? true : undefined,
-    available: Boolean(p.storeProduct?.isActive),
+    available: Boolean(offer?.isActive),
     url: `${SITE}/product/${p.id}/`,
   };
 }
 
 const barcodesOf = (p: RawProduct) => realBarcodes([p.gtin, ...(p.barcodes ?? []).map((b) => b.code)]);
 
-/** Unknown rather than wrong. */
 function lineTotal(p: Product, quantity: number): number | undefined {
   const size = p.byWeight ? p.packKg : 1;
   return p.price === undefined || size === undefined ? undefined : round2(p.price * size * quantity);
@@ -139,17 +146,36 @@ function lineTotal(p: Product, quantity: number): number | undefined {
 const totalOf = (items: CartLine[]) => (items.some((i) => i.sum === undefined) ? undefined : round2(items.reduce((total, i) => total + i.sum!, 0)));
 
 /** No entrance or intercom code: no tool needs them. */
-const addressView = (a: RawAddress) => ({ id: String(a.id), address: clean([a.locality, a.street, a.build, a.apartment && `кв. ${a.apartment}`].filter(Boolean).join(", "), 300) });
+const addressView = (a: RawAddress) => ({ id: String(a.id), address: addressText([a.locality, a.street, a.build], a.apartment) });
 const isPickup = (user: RawUser | undefined) => user?.deliveryTypeId === "take_away";
 const hasAddress = (user: RawUser | undefined) => Boolean(isPickup(user) ? user?.pickUpStoreId : user?.deliveryAddress);
 
 function termsOf(user: RawUser | undefined): Delivery | null {
-  const t = user?.deliveryType;
-  if (!t || isPickup(user) || !hasAddress(user)) return null;
-  const free = [t.freeDeliveryLevel, t.reducedCost === 0 ? t.reducedCostLevel : 0].filter((level): level is number => Boolean(level));
+  const terms = user?.deliveryType;
+  if (!terms || isPickup(user) || !hasAddress(user)) return null;
+  const { deliveryCost, reducedCost, reducedCostLevel, freeDeliveryLevel } = terms;
+  const reducedToZeroFrom = reducedCost === 0 ? reducedCostLevel : undefined;
+  const freeLevels = [freeDeliveryLevel, reducedToZeroFrom].filter((level): level is number => Boolean(level));
   // A reduced cost above zero has not been seen. Then the price is unknown rather than wrong.
-  const price = t.reducedCostLevel && t.reducedCost ? undefined : money(t.deliveryCost);
-  return price === undefined && !free.length ? null : { price, freeFrom: free.length ? money(Math.min(...free)) : undefined };
+  const price = reducedCostLevel && reducedCost ? undefined : money(deliveryCost);
+  if (price === undefined && !freeLevels.length) return null;
+  return { price, freeFrom: freeLevels.length ? money(Math.min(...freeLevels)) : undefined };
+}
+
+const checkedLine = (line: RawCartLine): RawCartLine => ({
+  productId: number("green", line.productId, "productId"),
+  quantity: number("green", line.quantity, "quantity"),
+});
+
+function deliveryTypeOf(user: RawUser): string {
+  if (isPickup(user)) return "pickup";
+  if (!user.deliveryAddress) return "not chosen";
+  return user.deliveryTypeId === "express" ? "express" : "delivery";
+}
+
+function kindOf(order: RawOrder): string {
+  if (order.isOffline) return "in-store purchase";
+  return order.deliveryTypeId === "take_away" ? "pickup" : "delivery";
 }
 
 /** The active address in the profile has no flat; the saved list has. */
@@ -162,8 +188,10 @@ function activeAddress(user: RawUser, saved: RawAddress[]): RawAddress | undefin
 interface Context { user?: RawUser; storeId: number }
 
 const NO_ADDRESS = "No delivery address is chosen in the Green account. Ask the user to choose one on green-dostavka.by; get_delivery_address lists the saved ones.";
-const noteFor = ({ user }: Context) =>
-  !user ? "Not signed in: prices and stock are those of the default store." : hasAddress(user) ? undefined : `Prices and stock are those of the default store. ${NO_ADDRESS}`;
+function noteFor({ user }: Context): string | undefined {
+  if (!user) return "Not signed in: prices and stock are those of the default store.";
+  return hasAddress(user) ? undefined : `Prices and stock are those of the default store. ${NO_ADDRESS}`;
+}
 
 export class Green implements AddressStore {
   #stores: Promise<RawStore[]> | undefined;
@@ -185,19 +213,20 @@ export class Green implements AddressStore {
 
   async search(queries: string[], { limit, page, sort }: SearchOptions, signal?: AbortSignal): Promise<SearchResult> {
     const ctx = await this.#context(signal);
-    const results = await eachQuery(queries, async (st) => {
-      const { total, ids } = await this.#find(st, ctx, { limit, page, sort }, signal);
-      const found = await this.#list(ids, ctx.storeId, signal);
-      return { total, products: ids.flatMap((id) => found.find((p) => p.id === id) ?? []).map(toProduct) };
+    const results = await eachQuery(queries, async (query) => {
+      const { total, ids } = await this.#find(query, ctx, { limit, page, sort }, signal);
+      const sold = await this.#list(ids, ctx.storeId, signal);
+      const inOrder = ids.map((id) => sold.find((p) => p.id === id)).filter((p) => p !== undefined);
+      return { total, products: inOrder.map(toProduct) };
     }, AT_ONCE);
     return { note: noteFor(ctx), sortApplied: SORTS[sort] ? undefined : "relevance", results };
   }
 
   /** Only the order comes from the engine: it answers for unknown stores too, so prices and stock are asked from Green. */
-  async #find(st: string, { storeId }: Context, { limit, page, sort }: SearchOptions, signal?: AbortSignal) {
+  async #find(text: string, { storeId }: Context, { limit, page, sort }: SearchOptions, signal?: AbortSignal) {
     const r = await this.api.call<{ totalHits?: number; products?: { id: string }[] }>("GET", SEARCH_URL, {
       query: {
-        st, apiKey: SEARCH_KEY, strategy: "advanced_xname,zero_queries", regionId: storeId,
+        st: text, apiKey: SEARCH_KEY, strategy: "advanced_xname,zero_queries", regionId: storeId,
         size: limit, offset: (page - 1) * limit, sort: SORTS[sort] ?? SORTS.relevance,
         fullData: true, withCorrection: true, withFacets: false, showUnavailable: false, withSku: false,
       },
@@ -276,7 +305,7 @@ export class Green implements AddressStore {
     const r = await this.api.call<{ items?: RawOrder[] }>("GET", "orders", { query: { limit: last, skip: 0 }, signal });
     return eachOrder(list("green", r?.items, "items"), (o) => day(o.submitDateTime), (o) => ({
       date: day(o.submitDateTime),
-      kind: o.isOffline ? "in-store purchase" : o.deliveryTypeId === "take_away" ? "pickup" : "delivery",
+      kind: kindOf(o),
       status: clean(o.status, 50),
       // Without delivery and bonuses. In-store purchases come without prices.
       goodsTotal: o.isOffline ? undefined : money(o.resultSum),
@@ -291,22 +320,25 @@ export class Green implements AddressStore {
     if (!ctx.user) throw new LoginRequired("green");
     const raw = await this.api.call<RawCart>("GET", "carts/", { signal });
     const lines = list("green", raw?.cartProducts, "cartProducts");
-    const products = lines.length
-      ? list("green", await this.api.call<RawProduct[]>("GET", `carts/${raw.id}/products`, { query: { storeId: ctx.storeId }, signal }), "products")
-      : [];
-    const all = lines.map((l) => {
-      const productId = number("green", l.productId, "productId");
-      return { productId, quantity: number("green", l.quantity, "quantity"), p: products.find((x) => x.id === productId) };
-    });
-    const bags = all.flatMap(({ p, quantity }) => (p && isBag(p) ? [{ id: String(p.id), name: nameOf(p), quantity, sum: lineTotal(toProduct(p), quantity) }] : []));
-    const goods = all
-      .filter(({ p }) => !p || !isBag(p))
-      .map(({ p, productId, quantity }) =>
-        p ? cartLine(toProduct(p), quantity, lineTotal(toProduct(p), quantity)) : { id: String(productId), name: "not sold in this store", quantity, available: false as const },
-      );
-    const items = goods.filter((i) => i.available !== false);
-    const unavailable = goods.filter((i) => i.available === false);
+    const sold = lines.length ? await this.#cartProducts(raw.id, ctx.storeId, signal) : [];
+    const bags: NonNullable<Cart["bags"]> = [];
+    const goods: CartLine[] = [];
+    for (const { productId, quantity } of lines.map(checkedLine)) {
+      const p = sold.find(({ id }) => id === productId);
+      if (!p) {
+        goods.push({ id: String(productId), name: "not sold in this store", quantity, available: false });
+        continue;
+      }
+      const product = toProduct(p);
+      const sum = lineTotal(product, quantity);
+      if (product.bag) bags.push({ id: product.id, name: product.name, quantity, sum });
+      else goods.push(cartLine(product, quantity, sum));
+    }
+    const items = goods.filter((line) => line.available !== false);
+    const unavailable = goods.filter((line) => line.available === false);
     const goodsTotal = totalOf(items);
+    const addressNote = hasAddress(ctx.user) ? undefined : NO_ADDRESS;
+    const totalNote = goodsTotal === undefined ? "Some prices are unknown, so there is no total." : undefined;
     return {
       items,
       unavailable: orNothing(unavailable),
@@ -316,8 +348,12 @@ export class Green implements AddressStore {
       // The site has no cart page: the cart opens from the header of any page.
       cartUrl: SITE,
       addressRequired: hasAddress(ctx.user) ? undefined : true,
-      note: [hasAddress(ctx.user) ? undefined : NO_ADDRESS, goodsTotal === undefined ? "Some prices are unknown, so there is no total." : undefined].filter(Boolean).join(" ") || undefined,
+      note: [addressNote, totalNote].filter(Boolean).join(" ") || undefined,
     };
+  }
+
+  async #cartProducts(cartId: number, storeId: number, signal?: AbortSignal): Promise<RawProduct[]> {
+    return list("green", await this.api.call<RawProduct[]>("GET", `carts/${cartId}/products`, { query: { storeId }, signal }), "products");
   }
 
   put(amounts: Amount[], _before: Cart, signal?: AbortSignal) {
@@ -333,13 +369,17 @@ export class Green implements AddressStore {
     return together(amounts, async () => {
       // Nothing may come between this read and the PUT: it would be overwritten.
       const cart = await this.api.call<RawCart>("GET", "carts/", { signal });
-      if (cart?.status === "edit") throw new ShopError("The user is changing an order that is already placed on green-dostavka.by. Ask them to finish or cancel that, then repeat.");
-      const next = new Map(list("green", cart?.cartProducts, "cartProducts").map((l) => [number("green", l.productId, "productId"), number("green", l.quantity, "quantity")]));
+      if (cart?.status === "edit") {
+        throw new ShopError("The user is changing an order that is already placed on green-dostavka.by. Ask them to finish or cancel that, then repeat.");
+      }
+      const lines = list("green", cart?.cartProducts, "cartProducts").map(checkedLine);
+      const next = new Map(lines.map(({ productId, quantity }) => [productId, quantity]));
       for (const { id, quantity } of amounts) {
         if (quantity) next.set(Number(id), quantity);
         else next.delete(Number(id));
       }
-      await this.api.call("PUT", `carts/${number("green", cart.id, "cart id")}/products`, { body: { products: [...next].map(([productId, quantity]) => ({ productId, quantity })) }, signal });
+      const products = [...next].map(([productId, quantity]) => ({ productId, quantity }));
+      await this.api.call("PUT", `carts/${number("green", cart.id, "cart id")}/products`, { body: { products }, signal });
     });
   }
 
@@ -357,7 +397,8 @@ export class Green implements AddressStore {
     const user = await this.api.call<RawUser>("GET", "users/me", { signal });
     // Pickup becomes delivery, as on the site when an address is picked.
     const deliveryTypeId = user?.deliveryTypeId === "express" ? "express" : "courier";
-    await this.api.call("PATCH", "users/me", { body: { deliveryAddressId: address.id, deliveryTypeId, pickUpStoreId: await this.#storeOf(address, signal) }, signal });
+    const pickUpStoreId = await this.#storeOf(address, signal);
+    await this.api.call("PATCH", "users/me", { body: { deliveryAddressId: address.id, deliveryTypeId, pickUpStoreId }, signal });
   }
 
   async deliveryAddress(signal?: AbortSignal): Promise<DeliveryAddress> {
@@ -367,7 +408,7 @@ export class Green implements AddressStore {
     const saved = await this.#addresses(signal);
     const active = activeAddress(user, saved);
     return {
-      type: isPickup(user) ? "pickup" : !user.deliveryAddress ? "not chosen" : user.deliveryTypeId === "express" ? "express" : "delivery",
+      type: deliveryTypeOf(user),
       active: active ? addressView(active) : null,
       saved: saved.map(addressView),
       branch: await this.#storeName(ctx.storeId),
@@ -386,7 +427,6 @@ export class Green implements AddressStore {
     }
   }
 
-  /** The store whose prices and stock apply. */
   async #context(signal?: AbortSignal): Promise<Context> {
     const user = await ifSignedIn(this.api.call<RawUser>("GET", "users/me", { signal }));
     if (isPickup(user)) return { user, storeId: user?.pickUpStoreId ?? DEFAULT_STORE_ID };

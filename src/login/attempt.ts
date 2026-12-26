@@ -40,14 +40,12 @@ export class LoginAttempt {
   async wait(switching = false): Promise<boolean> {
     // A failure nobody has seen is reported before a new window opens.
     let failure = this.#failure;
-    if (failure instanceof Blocked && (failure.until ?? 0) <= Date.now()) failure = this.#failure = undefined;
+    const pauseIsOver = failure instanceof Blocked && (failure.until ?? 0) <= Date.now();
+    if (pauseIsOver) failure = this.#failure = undefined;
     // So is a success: a switch is asked again with the same words, and must not open one more window.
     const succeeded = Date.now() < this.#newsUntil;
     if (!failure && !succeeded) {
-      // The promise carries the failure, so every waiting call learns about it.
-      this.#running ??= this.run((url) => (this.url = url), switching)
-        .then(() => void (this.#newsUntil = Date.now() + this.newsMs), (e: unknown) => (this.#failure = e))
-        .finally(() => (this.#running = this.url = undefined));
+      this.#running ??= this.#start(switching);
       const finished = this.#running.then((error) => ({ error }));
       const result = await Promise.race([finished, sleep(this.waitMs, undefined, { ref: false })]);
       if (!result) return false;
@@ -57,5 +55,16 @@ export class LoginAttempt {
     this.#newsUntil = 0;
     if (failure) throw failure;
     return true;
+  }
+
+  /** The promise carries the failure, so every waiting call learns about it. */
+  #start(switching: boolean): Promise<unknown> {
+    const succeed = () => {
+      this.#newsUntil = Date.now() + this.newsMs;
+    };
+    const fail = (e: unknown) => (this.#failure = e);
+    return this.run((url) => (this.url = url), switching)
+      .then(succeed, fail)
+      .finally(() => (this.#running = this.url = undefined));
   }
 }

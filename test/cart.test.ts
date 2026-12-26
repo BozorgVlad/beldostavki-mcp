@@ -38,7 +38,6 @@ interface Fake {
   onRead?: (n: number, cart: Map<string, number>) => void;
   onLookup?: (id: string) => void;
 }
-/** A store that keeps a cart in memory. */
 function fakeStore({ cart: start = { bread: 1 }, aside = [], bags = {}, look = () => ({}), addressRequired, onPut, onRemove, onRead, onLookup }: Fake = {}) {
   const cart = new Map(Object.entries(start));
   const log: string[] = [];

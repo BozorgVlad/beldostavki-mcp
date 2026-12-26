@@ -23,11 +23,14 @@ const mobile = (input: string) => /^375(25|29|33|44)(\d{3})(\d{2})(\d{2})$/.exec
 
 /** Only the `Authorization` cookie: the rest are not needed and may not fit the session format. */
 export function sessionFrom(setCookies: string[]): string {
-  return setCookies.map((c) => c.split(";")[0]!.trim()).find((c) => /^Authorization=./.test(c)) ?? "";
+  const pairs = setCookies.map((cookie) => cookie.split(";")[0]!.trim());
+  return pairs.find((pair) => /^Authorization=./.test(pair)) ?? "";
 }
 
 /** Written for the user, in Russian. All other errors are written for the model and never reach the page. */
 class PageError extends ShopError {}
+
+const NO_ANSWER = "Магазин не отвечает. Попробуй ещё раз через минуту.";
 
 async function auth(site: Site, path: string, body: object): Promise<{ data: any; cookies: string[] }> {
   let res: Response;
@@ -43,20 +46,22 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
     });
     text = await textOf(res);
   } catch {
-    throw new PageError("Магазин не отвечает. Попробуй ещё раз через минуту.");
+    throw new PageError(NO_ANSWER);
   }
   if (text.trimStart().startsWith("<")) throw new PageError("Сайт показывает проверку вместо ответа. Попробуй позже.");
   let data: any;
   try {
     data = JSON.parse(text);
   } catch {}
-  if (!res.ok) throw new PageError(`Сообщение сайта: ${clean(site.message(data ?? {}), 300) ?? `HTTP ${res.status}`}`, res.status);
+  if (!res.ok) {
+    const reason = clean(site.message(data ?? {}), 300) ?? `HTTP ${res.status}`;
+    throw new PageError(`Сообщение сайта: ${reason}`, res.status);
+  }
   return { data, cookies: res.headers.getSetCookie() };
 }
 
 export interface SmsSite {
   store: StoreName;
-  /** Shown on the page. */
   title: string;
   color: string;
   host: string;
@@ -64,7 +69,6 @@ export interface SmsSite {
   termsUrl?: string;
   /** The page offers to sign in on the store's own site, in a window. */
   window?: true;
-  /** Shown after the login. */
   after?: string;
   /** The number in the form the site expects. */
   phone(input: string): string | undefined;
@@ -75,27 +79,50 @@ export interface SmsSite {
 
 export const SMS_SITES: Record<"gippo" | "green", SmsSite> = {
   gippo: {
-    store: "gippo", title: "ГИППО", color: "#ff7a24", host: "app.willesden.by", termsUrl: "https://app.willesden.by/docs/tos.pdf",
+    store: "gippo",
+    title: "ГИППО",
+    color: "#ff7a24",
+    host: "app.willesden.by",
+    termsUrl: "https://app.willesden.by/docs/tos.pdf",
     phone: (input) => (mobile(input) ? `+${phoneDigits(input)}` : undefined),
-    sendCode: async (phone) => void (await auth(GIPPO, "guest/v2/auth", { phone_number: phone, personal_data_processing: true })),
+    async sendCode(phone) {
+      await auth(GIPPO, "guest/v2/auth", { phone_number: phone, personal_data_processing: true });
+    },
     async confirm(phone, code) {
-      const token = (await auth(GIPPO, "guest/token", { phone_number: phone, code })).data?.token;
-      return typeof token === "string" && token && (await new Gippo(new SiteApi(GIPPO, () => token)).signedIn()) ? token : "";
+      const { data } = await auth(GIPPO, "guest/token", { phone_number: phone, code });
+      const token: unknown = data?.token;
+      if (typeof token !== "string" || !token) return "";
+      const works = await new Gippo(new SiteApi(GIPPO, () => token)).signedIn();
+      return works ? token : "";
     },
   },
   green: {
-    store: "green", title: "Green", color: "#0da018", host: "green-dostavka.by",
+    store: "green",
+    title: "Green",
+    color: "#0da018",
+    host: "green-dostavka.by",
     phone(input) {
-      const m = mobile(input);
-      return m ? `+375 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : undefined;
+      const parts = mobile(input)?.slice(1);
+      return parts && `+375 ${parts.join(" ")}`;
     },
-    sendCode: async (phone) => void (await auth(GREEN, "auth/login", { phoneNumber: phone })),
+    async sendCode(phone) {
+      await auth(GREEN, "auth/login", { phoneNumber: phone });
+    },
     async confirm(phone, code) {
-      const session = sessionFrom((await auth(GREEN, "auth/verify-confirm-code/", { phoneNumber: phone, code, clientType: "web" })).cookies);
-      return session && (await new Green(new SiteApi(GREEN, () => session)).signedIn()) ? session : "";
+      const { cookies } = await auth(GREEN, "auth/verify-confirm-code/", { phoneNumber: phone, code, clientType: "web" });
+      const session = sessionFrom(cookies);
+      if (!session) return "";
+      const works = await new Green(new SiteApi(GREEN, () => session)).signedIn();
+      return works ? session : "";
     },
   },
 };
+
+function edostavkaPageError({ siteMessage, http }: ShopError): PageError {
+  if (siteMessage) return new PageError(`Сообщение сайта: ${siteMessage}`, http);
+  if (http) return new PageError(`Сайт не принял запрос: HTTP ${http}.`, http);
+  return new PageError(NO_ANSWER, http);
+}
 
 /** One login to Edostavka: it remembers the visitor's session between the number and the code. */
 export function edostavkaSms(apiFor = (token: () => string | undefined) => new EdostavkaApi(token)): SmsSite {
@@ -107,17 +134,24 @@ export function edostavkaSms(apiFor = (token: () => string | undefined) => new E
       return await api.signIn(path, body, session);
     } catch (e) {
       if (e instanceof Blocked || !(e instanceof ShopError)) throw e;
-      throw new PageError(e.siteMessage ? `Сообщение сайта: ${e.siteMessage}` : e.http ? `Сайт не принял запрос: HTTP ${e.http}.` : "Магазин не отвечает. Попробуй ещё раз через минуту.", e.http);
+      throw edostavkaPageError(e);
     }
   };
   return {
-    store: "edostavka", title: "Едоставка", color: "#04ae6e", host: "edostavka.by", window: true,
+    store: "edostavka",
+    title: "Едоставка",
+    color: "#04ae6e",
+    host: "edostavka.by",
+    window: true,
     after: "Если в аккаунте нет адреса доставки, сейчас откроется окно Едоставки: укажи его там.",
     phone: (input) => (mobile(input) ? phoneDigits(input) : undefined),
-    sendCode: async (phone) => void (session = await step("sms-send", { phone })),
+    async sendCode(phone) {
+      session = await step("sms-send", { phone });
+    },
     async confirm(_, code) {
       login = await step(`sms-verification/${code}`);
-      return (await new Edostavka(api).accountState()) === "signed_out" ? "" : login;
+      const state = await new Edostavka(api).accountState();
+      return state === "signed_out" ? "" : login;
     },
   };
 }
@@ -127,10 +161,13 @@ const lastSms = new Map<string, number>();
 export const resetCooldown = () => lastSms.clear();
 
 /** With its full path on Windows, which would otherwise start a cmd.exe lying in the folder the agent works in. */
-export const openerFor = (url: string): [string, string[]] =>
-  process.platform === "win32"
-    ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/c", "start", "", url]]
-    : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+export function openerFor(url: string): [string, string[]] {
+  if (process.platform === "win32") {
+    const cmd = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe");
+    return [cmd, ["/c", "start", "", url]];
+  }
+  return [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+}
 
 function openInBrowser(url: string) {
   try {
@@ -138,6 +175,13 @@ function openInBrowser(url: string) {
   } catch {
     // The URL is also shown to the user.
   }
+}
+
+function textForPage(e: unknown, site: SmsSite): string {
+  if (e instanceof PageError) return e.message;
+  if (e instanceof Blocked && e.until) return `${site.title} сейчас не принимает запросы от ассистента. Попробуй снова через час.`;
+  if (e instanceof ShopError) return "Код принят, но проверить вход не удалось. Попробуй позже с новым кодом.";
+  return "Внутренняя ошибка, подробности в логе сервера.";
 }
 
 /**
@@ -156,12 +200,42 @@ export async function smsLogin(
 ): Promise<"window" | undefined> {
   const secret = randomBytes(16).toString("hex");
   let phone: string | undefined;
+  let smsLeft = 5;
   let codesLeft = 5;
   let checking = 0;
   let ended = false;
-  let smsLeft = 5;
   let done = (_end?: ShopError | "window") => {};
   const finished = new Promise<ShopError | "window" | undefined>((resolve) => (done = resolve));
+
+  const sendSms = async (input: string, termsAccepted: boolean) => {
+    const number = site.phone(input);
+    if (!number) throw new PageError("Нужен белорусский номер: +375 XX XXX XX XX.");
+    if (site.termsUrl && !termsAccepted) throw new PageError(`Без согласия с условиями ${site.title} не отправит код.`);
+    const nextSmsAt = (lastSms.get(site.store) ?? 0) + SMS_COOLDOWN_MS;
+    const waitSeconds = Math.ceil((nextSmsAt - Date.now()) / 1000);
+    if (waitSeconds > 0) throw new PageError(`Подожди ${waitSeconds} с перед новым SMS.`);
+    if (smsLeft <= 0) throw new PageError("Слишком много SMS. Попроси ассистента начать вход заново.");
+    // Counted before the request, so parallel ones cannot slip past.
+    smsLeft--;
+    lastSms.set(site.store, Date.now());
+    await site.sendCode(number);
+    phone = number;
+  };
+
+  const signInWith = async (code: string) => {
+    if (!phone) throw new PageError("Сначала получи код.");
+    if (!/^\d{3,8}$/.test(code)) throw new PageError("Введи цифры кода из SMS.");
+    if (codesLeft <= 0) throw new PageError("Попытки закончились. Попроси ассистента начать вход заново.");
+    codesLeft--;
+    checking++;
+    const session = await site.confirm(phone, code).finally(() => checking--);
+    if (!ended && !session) throw new PageError("Сайт принял код, но вход не работает. Возможно, сайт изменился.");
+    // The page may have been closed or timed out meanwhile, also while the login waits to be saved.
+    if (!ended && session) await save(session, () => !ended);
+    if (ended) throw new PageError("Этот вход уже завершён. Попроси ассистента начать вход заново.");
+    // A right code that was the last one allowed must not end the login as failed.
+    codesLeft = Infinity;
+  };
 
   const server = createServer(async (req, res) => {
     const send = (status: number, body: string, type = "application/json") => {
@@ -177,19 +251,9 @@ export async function smsLogin(
       if (req.method === "GET" && req.url === `/${secret}`) return send(200, page(site), "text/html");
       if (req.method !== "POST" || req.headers["content-type"] !== "application/json") return send(404, "{}");
       const body = await readJson(req);
-      const v = String(body.v ?? "").trim();
+      const input = String(body.v ?? "").trim();
       if (req.url === `/${secret}/phone`) {
-        const p = site.phone(v);
-        if (!p) throw new PageError("Нужен белорусский номер: +375 XX XXX XX XX.");
-        if (site.termsUrl && body.terms !== true) throw new PageError(`Без согласия с условиями ${site.title} не отправит код.`);
-        const wait = Math.ceil(((lastSms.get(site.store) ?? 0) + SMS_COOLDOWN_MS - Date.now()) / 1000);
-        if (wait > 0) throw new PageError(`Подожди ${wait} с перед новым SMS.`);
-        if (smsLeft <= 0) throw new PageError("Слишком много SMS. Попроси ассистента начать вход заново.");
-        // Counted before the request, so parallel ones cannot slip past.
-        smsLeft--;
-        lastSms.set(site.store, Date.now());
-        await site.sendCode(p);
-        phone = p;
+        await sendSms(input, body.terms === true);
         return send(200, "{}");
       }
       if (site.window && req.url === `/${secret}/window`) {
@@ -197,36 +261,22 @@ export async function smsLogin(
         return done("window");
       }
       if (req.url === `/${secret}/code`) {
-        if (!phone) throw new PageError("Сначала получи код.");
-        if (!/^\d{3,8}$/.test(v)) throw new PageError("Введи цифры кода из SMS.");
-        if (codesLeft <= 0) throw new PageError("Попытки закончились. Попроси ассистента начать вход заново.");
-        codesLeft--;
-        checking++;
-        const session = await site.confirm(phone, v).finally(() => checking--);
-        if (!ended && !session) throw new PageError("Сайт принял код, но вход не работает. Возможно, сайт изменился.");
-        // The page may have been closed or timed out meanwhile, also while the login waits to be saved.
-        if (!ended && session) await save(session, () => !ended);
-        if (ended) throw new PageError("Этот вход уже завершён. Попроси ассистента начать вход заново.");
-        codesLeft = Infinity;
+        await signInWith(input);
         send(200, "{}");
         return done();
       }
       send(404, "{}");
     } catch (e) {
       if (!(e instanceof ShopError)) console.error(e);
+      send(200, JSON.stringify({ error: textForPage(e, site) }));
       // Only Edostavka says until when: nothing will work before that, so the agent has to know.
-      const paused = e instanceof Blocked && e.until ? e : undefined;
-      const error =
-        e instanceof PageError ? e.message
-        : paused ? `${site.title} сейчас не принимает запросы от ассистента. Попробуй снова через час.`
-        : e instanceof ShopError ? "Код принят, но проверить вход не удалось. Попробуй позже с новым кодом."
-        : "Внутренняя ошибка, подробности в логе сервера.";
-      send(200, JSON.stringify({ error }));
-      if (paused) done(paused);
+      if (e instanceof Blocked && e.until) done(e);
     } finally {
       // Ends this login, so that the next call opens a fresh page instead of rejoining a locked one.
       // Other codes may still be checked: one of them can be right.
-      if (codesLeft <= 0 && checking === 0) done(new ShopError(`Five code attempts for ${LABEL[site.store]} failed. Call login again: a new page will open.`));
+      if (codesLeft <= 0 && checking === 0) {
+        done(new ShopError(`Five code attempts for ${LABEL[site.store]} failed. Call login again: a new page will open.`));
+      }
     }
   });
 
@@ -237,7 +287,9 @@ export async function smsLogin(
     open(url);
     const timeout = sleep(LOGIN_TIMEOUT_MS, "timeout" as const, { signal, ref: false });
     const end = await Promise.race([finished, timeout]);
-    if (end === "timeout") throw new ShopError(`Nobody signed in to ${LABEL[site.store]} in 10 minutes. Call login again: a new page will open.`);
+    if (end === "timeout") {
+      throw new ShopError(`Nobody signed in to ${LABEL[site.store]} in 10 minutes. Call login again: a new page will open.`);
+    }
     if (end instanceof ShopError) throw end;
     return end;
   } finally {
