@@ -313,3 +313,16 @@ test("only the page of Edostavka offers the store's own window", { timeout: 10_0
   assert.match(page(site), /id="window"/);
   assert.doesNotMatch(page(SMS_SITES.green), /id="window"/);
 });
+
+test("a page with a server error means that the store is down, any other page is a check", async () => {
+  const real = globalThis.fetch;
+  try {
+    for (const [status, message] of [[502, /Магазин не отвечает/], [403, /показывает проверку/]] as const) {
+      globalThis.fetch = (async () => new Response("<html>", { status })) as typeof fetch;
+      await assert.rejects(SMS_SITES.green.sendCode("+375 29 123 45 67"), message);
+      await assert.rejects(SMS_SITES.gippo.sendCode("+375291234567"), message);
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
