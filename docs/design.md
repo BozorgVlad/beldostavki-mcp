@@ -72,7 +72,7 @@ Carts, past orders, comparisons and changes of a cart are text too: `name: value
 
 The description asks for short queries, brand and variety. Of 27 products of a real order, such queries had the right one among the first five 26 times, long ones with size and type 22 times (2026-12-25).
 
-Search needs no login. Without a login or an address, prices come from the store's default location and the response carries a note.
+Search needs no login. Without a login or an address, prices come from the store's default location and the response carries a note. In `search_products` and `compare_basket` it says once per store that prices and stock may differ at the user's address, and asks the agent to offer a login or an address before it says what the store has or picks goods to compare. Neither is required. In the first use without this advice, 7 goods picked in Gippo as a guest were not available at the user's address.
 
 ### Sorting and ratings
 
@@ -159,6 +159,7 @@ The server reports numbers and never names a winner. The agent explains the resu
 
 For each store:
 
+- `note` when prices and stock are not those of the user's address, as in the [search](#search), also if the login is refused only while candidates are looked for;
 - `lines`: `item`, `id`, `quantity`, `match`, `sum`, `sumWithCard` if it differs, and the total weight or volume in `amount` if known. A product that the server found itself also has its `name` and `source`;
 - `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;

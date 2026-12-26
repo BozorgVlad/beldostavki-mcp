@@ -108,7 +108,7 @@ Carts, past orders, your rules and, if the agent asked for them, addresses reach
 
 ### Prices
 
-Prices and stock depend on the address. Without a login or an address they are those of the default store, and the agent will say so.
+Prices and stock depend on the address. Without a login or an address they are those of the default store: the agent will say so and offer to sign in or choose an address. You do not have to, search and comparison work anyway.
 
 Goods sold by weight are counted in packs: 3 bananas and 3 packs of bananas are not the same. Their sum is approximate, because the store weighs them when it packs the order.
 

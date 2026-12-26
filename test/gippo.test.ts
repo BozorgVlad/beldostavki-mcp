@@ -135,6 +135,11 @@ test("an unsupported sort is admitted, not pretended", async () => {
 test("without a login or an address, search says whose prices these are", async () => {
   assert.match((await fakeSite({ signedIn: false }).shop.search(["банан"], options)).note!, /default store/);
   assert.match((await fakeSite({ market: false }).shop.search(["банан"], options)).note!, /address/);
+  // The pickup store of a new account is not the user's choice either.
+  for (const site of [{ signedIn: false }, { market: false }, { address: false }]) {
+    const { shop } = fakeSite(site);
+    for (const { note } of [await shop.search(["банан"], options), await shop.products(["a"])]) assert.match(note!, /may differ at the user's address/);
+  }
 });
 
 test("the cart counts packs, keeps bags apart and hides the address", async () => {

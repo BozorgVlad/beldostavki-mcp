@@ -71,6 +71,10 @@ export const known = (value: unknown) => (typeof value === "number" ? value : un
 /** The browser of the user has a login of its own. */
 export const CHECKOUT = "Tell the user to sign in at cartUrl with the same phone number as here: without that, or in another account, they see another cart or an empty one.";
 
+/** Goes with every note that prices and stock are not those of the user's address: an agent took what a guest sees for what the user can buy. */
+export const MAY_DIFFER =
+  "They may differ at the user's address: before you say what the store has or pick goods to compare, offer to sign in or choose an address. This is optional: without it go on with these.";
+
 /** The units that Edostavka and Gippo write next to a price, as the model sees them. */
 export const UNITS: Record<string, string> = { кг: "kg", л: "l", шт: "pc" };
 
