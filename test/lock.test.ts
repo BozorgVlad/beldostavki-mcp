@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { Busy, NotAttempted } from "../src/errors.js";
+import { Busy, NotAttempted, ShopError } from "../src/errors.js";
 import { saveLogin, withLock } from "../src/lock.js";
 
 // Never the name of a real store: a client may be using it now.
 const name = `test-${process.pid}`;
+// Lock files of macOS go to a folder of the test. Child processes inherit it.
+const home = mkdtempSync(join(tmpdir(), "lock-test-"));
+process.env.HOME = home;
+after(() => rmSync(home, { recursive: true, force: true }));
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("changes of one store run one after another, those of another store do not wait", async () => {
@@ -42,7 +48,7 @@ test("a login nobody waits for any more is not saved", async () => {
   assert.deepEqual(saved, ["b"]);
 });
 
-test("another process waits too, and the lock of a killed one is free", { skip: process.platform !== "win32", timeout: 20_000 }, async () => {
+test("another process waits too, and the lock of a killed one is free", { timeout: 20_000 }, async () => {
   const lock = pathToFileURL(join(import.meta.dirname, "../src/lock.js")).href;
   const other = spawn(process.execPath, ["--input-type=module", "-e", `import { withLock } from ${JSON.stringify(lock)}; await withLock("green", () => new Promise(() => { console.log("held"); setInterval(() => {}, 1000); }), { name: "${name}" });`], { stdio: ["ignore", "pipe", "inherit"] });
   try {
@@ -54,4 +60,14 @@ test("another process waits too, and the lock of a killed one is free", { skip: 
   } finally {
     other.kill();
   }
+});
+
+test("a lock file that cannot be opened stops the change and is named", { skip: process.platform !== "darwin" }, async () => {
+  mkdirSync(join(home, ".beldostavki-mcp", `${name}-broken.lock`), { recursive: true });
+  let ran = false;
+  await assert.rejects(
+    withLock("green", async () => void (ran = true), { name: `${name}-broken` }),
+    (e: ShopError) => e instanceof ShopError && e.message.includes(`${name}-broken.lock`) && /nothing was changed/i.test(e.message),
+  );
+  assert.equal(ran, false);
 });

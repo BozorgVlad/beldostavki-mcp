@@ -1,6 +1,6 @@
 # 8. A lock between processes through a Windows pipe
 
-Date: 2026-12-24 · Status: accepted
+Date: 2026-12-24 · Status: amended by [24](0024-lock-on-macos-and-linux.md)
 
 ## Context
 
@@ -18,6 +18,6 @@ While the server changes a cart or an address, or saves a login, it holds a name
 
 ## Consequences
 
-- On macOS and Linux there is a lock inside one process only. Two clients can still overwrite each other's changes in Green. The README says so.
+- On macOS and Linux there was a lock inside one process only. [24](0024-lock-on-macos-and-linux.md) changed that.
 - The lock does not stop the user's own browser or phone, nor the old servers. So the whole cart is compared after a write, and lines that somebody else changed are reported.
 - The files with product pairs and preferences are not under this lock. Two processes that save at the same moment can lose one of the changes.
