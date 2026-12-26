@@ -125,6 +125,11 @@ test("the card price is always separate, even when a card is linked", async () =
 test("without a login or an address, search says whose prices these are", async () => {
   assert.match((await fakeSite({ signedIn: false }).shop.search(["товар"], options)).note!, /default store/);
   assert.match((await fakeSite({ address: false }).shop.search(["товар"], options)).note!, /address/);
+  for (const site of [{ signedIn: false }, { address: false }]) {
+    const { shop } = fakeSite(site);
+    for (const { note } of [await shop.search(["товар"], options), await shop.products(["1"])]) assert.match(note!, /may differ at the user's address/);
+  }
+  assert.equal((await fakeSite().shop.products(["1"])).note, undefined);
 });
 
 test("the cart keeps bags apart and hides the address", async () => {

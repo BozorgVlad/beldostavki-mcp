@@ -130,6 +130,15 @@ test("Gippo and Green find the same product by barcode, in both directions", asy
   assert.deepEqual(stores.gippo.lines.map((l: any) => [l.item, l.id, l.source]), [["молоко", "a", undefined], ["сыр", "b", "barcode"]]);
 });
 
+test("a store that takes the user for a guest only in the middle of a comparison still says so", async () => {
+  const gippo = fakeStore({ goods: [product("a", 2, cream)] });
+  const green = fakeStore({ found: [product("5", 1, cream)] });
+  const search = green.shop.search;
+  green.shop.search = async (...args) => ({ ...(await search(...args)), note: "Not signed in." });
+  const { stores } = await compare({ gippo, green }, [item("сметана", pick("gippo", "a"))]);
+  assert.deepEqual([stores.gippo.note, stores.green.note, stores.green.notPicked[0].candidates.length], [undefined, "Not signed in.", 1]);
+});
+
 test("candidates are shown but never counted", async () => {
   const found = [product("other", 1, { ...cream, brand: "Савушкин" }), ...["1", "2", "3"].map((id) => product(id, 3, { ...cream, name: "Десерт 20%, 380 г" })), product("4", 3, cream)];
   const edostavka = fakeStore({ found });

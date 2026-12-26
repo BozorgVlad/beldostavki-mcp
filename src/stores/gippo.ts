@@ -1,7 +1,7 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseSize, unitPrice } from "../size.js";
 import {
-  addressText, CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, NO_SAVED_ADDRESS, number,
+  addressText, CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, MAY_DIFFER, NO_SAVED_ADDRESS, number,
   realBarcodes, orNothing, round2, round3, siteAmount, UNITS, wholePacks,
 } from "./shared.js";
 import { createShortIds, type Ids } from "./short-ids.js";
@@ -177,9 +177,9 @@ const NO_ADDRESS =
 const PICKUP = "The account is set to pickup, so prices and stock are those of the pickup store. The site sets pickup by itself until an address is chosen.";
 
 function noteFor({ basket, chosen }: Context): string | undefined {
-  if (!basket) return "Not signed in: prices and stock are those of the default store.";
-  if (!chosen) return `Prices and stock are those of the default store. ${NO_ADDRESS}`;
-  return basket.data.address ? undefined : PICKUP;
+  if (!basket) return `Not signed in: prices and stock are those of the default store. ${MAY_DIFFER}`;
+  if (!chosen) return `Prices and stock are those of the default store. ${MAY_DIFFER} ${NO_ADDRESS}`;
+  return basket.data.address ? undefined : `${PICKUP} ${MAY_DIFFER}`;
 }
 
 export class Gippo implements AddressStore {

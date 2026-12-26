@@ -1,7 +1,7 @@
 import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js";
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import {
-  addressText, CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, NO_SAVED_ADDRESS, number,
+  addressText, CHECKOUT, clean, day, each, eachOrder, eachQuery, found, list, MAY_DIFFER, NO_SAVED_ADDRESS, number,
   realBarcodes, orNothing, round2, together,
 } from "./shared.js";
 import { AT_ONCE, type Site, SiteApi } from "./site-api.js";
@@ -194,8 +194,8 @@ class KnownCodes {
 
 const NO_ADDRESS = "No delivery address is chosen in the Green account. Ask the user to choose one on green-dostavka.by; get_delivery_address lists the saved ones.";
 function noteFor({ user }: Context): string | undefined {
-  if (!user) return "Not signed in: prices and stock are those of the default store.";
-  return hasAddress(user) ? undefined : `Prices and stock are those of the default store. ${NO_ADDRESS}`;
+  if (!user) return `Not signed in: prices and stock are those of the default store. ${MAY_DIFFER}`;
+  return hasAddress(user) ? undefined : `Prices and stock are those of the default store. ${MAY_DIFFER} ${NO_ADDRESS}`;
 }
 
 export class Green implements AddressStore {

@@ -242,9 +242,12 @@ async function suggest(side: Side, wanted: Wanted[], signal: AbortSignal) {
   if (!searches.length) return;
   const queries = searches.map(({ product }) => queryFor(product));
   const options = { limit: LOOK_THROUGH, page: 1, sort: "relevance" } as const;
-  const outcomes = await ask(side, searches.length, async () =>
-    (await side.shop.search(queries, options, signal)).results.map((value) => ({ value })),
-  );
+  const outcomes = await ask(side, searches.length, async () => {
+    const { results, note } = await side.shop.search(queries, options, signal);
+    // The login may have been refused only now: then the candidates are those of the default store.
+    side.note ??= note;
+    return results.map((value) => ({ value }));
+  });
   searches.forEach(({ want, product }, i) => {
     const outcome = outcomes[i]!;
     const result = "error" in outcome ? failure(outcome.error) : outcome.value;

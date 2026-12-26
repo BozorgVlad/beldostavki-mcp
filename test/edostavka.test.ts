@@ -90,6 +90,11 @@ test("only the latest reviews are shown, and goods sold by the box keep their st
 test("search without a login says so", async () => {
   const { shop } = shopWith({ "search/full": search }, null);
   assert.match((await shop.search(["сметана"], options)).note!, /Not signed in/);
+  const noAddress = { ...profile, currentRecipient: null };
+  const sites = [shop, shopWith({ "search/full": search, "user/short-profile": noAddress }).shop];
+  for (const site of sites) {
+    for (const { note } of [await site.search(["сметана"], options), await site.products(["1357000"])]) assert.match(note!, /may differ at the user's address/);
+  }
 });
 
 test("the cart counts packs and shows the delivery terms of the slots", async () => {
