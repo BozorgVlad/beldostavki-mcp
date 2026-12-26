@@ -51,9 +51,8 @@ export function isOtherBrand(a: Product, b: Product): boolean {
 const lettersOnly = (text: string) => text.split(/[^\p{L}]+/u);
 const stem = (word: string) => plain(word).slice(0, 5);
 const stems = (p: Product) => new Set(lettersOnly(`${p.brand ?? ""} ${p.name}`).filter((word) => word.length > 3).map(stem));
-function sharedWords(a: Product, b: Product): number {
-  const words = stems(a);
-  return [...stems(b)].filter((w) => words.has(w)).length;
+function countShared(words: Set<string>, p: Product): number {
+  return [...stems(p)].filter((w) => words.has(w)).length;
 }
 
 /** "Лук" and "Лук репчатый" share the main word. */
@@ -64,9 +63,9 @@ function hasMainWord(wanted: Product, p: Product): boolean {
 
 /** Two words in common, or one if there is only one: "Сметана". A short one has to be in the name: "Чай". */
 function sharesEnoughWords(wanted: Product, p: Product): boolean {
-  const words = stems(wanted).size;
-  if (!words) return plain(p.name).includes(plain(queryFor(wanted)));
-  return sharedWords(wanted, p) >= Math.min(2, words);
+  const words = stems(wanted);
+  if (!words.size) return plain(p.name).includes(plain(queryFor(wanted)));
+  return countShared(words, p) >= Math.min(2, words.size);
 }
 
 /** Good enough to show to the agent, not to decide: another flavour of the same brand or number of pieces passes too. */
@@ -81,8 +80,11 @@ export function isCandidate(wanted: Product, p: Product): boolean {
 
 /** The candidates that share the most words come first, and those sold in the same way: the search of a store does not know what was picked elsewhere. */
 export const closest = <T extends Product>(wanted: Product, candidates: T[]): T[] => {
-  const otherWay = (p: Product) => Number(p.byWeight !== wanted.byWeight);
-  return candidates.toSorted((a, b) => sharedWords(wanted, b) - sharedWords(wanted, a) || otherWay(a) - otherWay(b));
+  const words = stems(wanted);
+  return candidates
+    .map((p) => ({ p, shared: countShared(words, p), otherWay: Number(p.byWeight !== wanted.byWeight) }))
+    .sort((a, b) => b.shared - a.shared || a.otherWay - b.otherWay)
+    .map(({ p }) => p);
 };
 
 const GENERIC = /^(продукт|прод|изделие|изд|п\/ф|полуфабрикат)\.?$/i;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { compareBasket } from "../src/basket.js";
 import { SiteApi } from "../src/stores/site-api.js";
 import { LoginRequired, SiteChanged, Unreachable } from "../src/errors.js";
 import { GREEN, Green } from "../src/stores/green.js";
@@ -315,4 +316,61 @@ test("the delivery terms come from the profile, in roubles", async () => {
   assert.equal(await terms({ ...live, reducedCost: 199 }), null);
   assert.equal(await terms(live, { deliveryTypeId: "take_away", pickUpStoreId: 2 }), null);
   assert.equal(await terms(live, { deliveryAddress: null }), null);
+});
+
+test("a product found by its barcode is not searched for again, but its price is read again", async () => {
+  let price = 250;
+  let sold = true;
+  const card = () => product(1, { gtin: "4810000000011", storeProduct: { price, priceWithSale: price, isActive: true } });
+  const { shop, seen } = fakeSite({
+    intercept: (r) => {
+      if (r === "GET SEARCH") return json({ products: [{ id: "1" }] });
+      if (r === "GET products/1") return json(card());
+      return r === "GET products" ? json({ items: sold ? [card()] : [] }) : undefined;
+    },
+  });
+  const ask = async () => {
+    const from = seen.length;
+    const [outcome] = await shop.byBarcode([["4810000000011"]]);
+    return { price: outcome && "value" in outcome ? outcome.value?.price : outcome, paths: seen.slice(from).map((r) => r.path).filter((path) => /^(SEARCH|products)/.test(path)) };
+  };
+  assert.deepEqual(await ask(), { price: 2.5, paths: ["SEARCH", "products/1"] });
+  price = 300;
+  assert.deepEqual(await ask(), { price: 3, paths: ["products"] });
+  // The product may have got another id.
+  sold = false;
+  assert.deepEqual(await ask(), { price: 3, paths: ["products", "SEARCH", "products/1"] });
+});
+
+test("one comparison reads the account once, the next one reads it again", async () => {
+  const { shop, seen } = fakeSite();
+  const profiles = () => seen.filter((r) => r.path === "users/me").length;
+  for (const expected of [1, 2]) {
+    const once = shop.forOneComparison();
+    await once.products(["1"]);
+    await once.delivery();
+    await once.search(["a"], options);
+    assert.equal(profiles(), expected);
+  }
+  await shop.products(["1"]);
+  await shop.products(["1"]);
+  assert.equal(profiles(), 4, "without a comparison the account is read every time");
+});
+
+test("a failed read of the account is not kept for the comparison", async () => {
+  let down = true;
+  const { shop } = fakeSite({ intercept: (r) => (down && r === "GET users/me" ? json({}, 500) : undefined) });
+  const once = shop.forOneComparison();
+  await assert.rejects(once.products(["1"]));
+  down = false;
+  assert.equal((await once.products(["1"])).products.length, 1);
+});
+
+test("compare_basket asks Green for the account and the zone once", async () => {
+  const { shop, seen } = fakeSite();
+  const items = [{ name: "a", picks: [{ store: "green" as const, id: "1", quantity: 1, match: "exact" as const }] }, { name: "b", picks: [] }];
+  const memory = { read: () => [], change: () => {} };
+  const preferences = { read: () => ({ rules: [], substitutes: [] }), change: () => {} };
+  await compareBasket(new Map([["green", shop]]), items, new AbortController().signal, { memory, preferences } as any);
+  assert.deepEqual(seen.map((r) => r.path).filter((path) => /^(users|zones)/.test(path)), ["users/me", "zones/by-geo/53.9/27.5"]);
 });

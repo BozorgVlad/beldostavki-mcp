@@ -207,6 +207,6 @@ test("an answer of another form is an error, not an empty result", async () => {
   const find = (body: string) => new Infoprice((async () => new Response(body)) as unknown as typeof fetch, 0).find("a", signal());
   assert.deepEqual(await find(JSON.stringify(page([]))), []);
   const offer = CREAM.Offers[0]!;
-  const broken = [[null], [{ ...CREAM, Offers: [null] }], [{ ...CREAM, Offers: [{ ...offer, Price: "3,39" }] }], [{ ...CREAM, Offers: [{ ...offer, ContractorId: 5 }] }]].map((list) => JSON.stringify(page(list as object[])));
+  const broken = [[null], [{ ...CREAM, GoodsId: undefined }], [{ ...CREAM, Offers: [null] }], [{ ...CREAM, Offers: [{ ...offer, Price: "3,39" }] }], [{ ...CREAM, Offers: [{ ...offer, ContractorId: 5 }] }]].map((list) => JSON.stringify(page(list as object[])));
   for (const body of ["Not Debug", "[]", "-3", '{"Table":[{"Error":"5"}]}', '{"Table":[{"GeneralData":[{"AmountGoods":3}]}]}', ...broken]) await assert.rejects(find(body), SiteChanged, body);
 });

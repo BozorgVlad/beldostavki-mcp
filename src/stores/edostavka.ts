@@ -191,7 +191,7 @@ export class Edostavka implements Store {
     const results = await eachQuery(queries, async (query) => {
       // Always send the sort: the site remembers the last one for the session.
       const body = { query, limit, pageNumber: page, sortId: SORTS[sort] };
-      const answer = await this.api.call<RawSearch | null>("POST", "search/full", { body, guest: true, cache: true, signal });
+      const answer = await this.api.call<RawSearch | null>("POST", "search/full", { body, guestAllowed: true, cache: true, signal });
       const products = list("edostavka", answer?.listing?.products, "listing.products").map(toProduct);
       return { total: answer?.listing?.productsAmount, correctedTo: clean(answer?.correction, 100), products };
     });
@@ -253,7 +253,7 @@ export class Edostavka implements Store {
   }
 
   async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review: RawCard["review"] }> {
-    const card = await found("edostavka", this.api.call<RawCard | null>("GET", `product/${id}`, { guest: true, cache, signal }));
+    const card = await found("edostavka", this.api.call<RawCard | null>("GET", `product/${id}`, { guestAllowed: true, cache, signal }));
     if (!card?.product) throw new SiteChanged("edostavka", "no product");
     return { product: card.product, review: card.review };
   }

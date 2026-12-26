@@ -33,7 +33,7 @@ export class Infoprice {
       for (const [q, { until }] of this.#known) if (until <= Date.now()) this.#known.delete(q);
       const known = this.#known.get(query);
       if (known) return known.goods;
-      if (!signal?.aborted) await sleep(this.#nextRequestAt - performance.now());
+      if (!signal?.aborted) await sleep(Math.max(0, this.#nextRequestAt - performance.now()));
       this.#nextRequestAt = performance.now() + this.intervalMs;
       const goods = await this.#search(query, signal);
       this.#known.set(query, { until: Date.now() + KEEP_MS, goods });
@@ -72,7 +72,7 @@ function goodsIn(answer: any): ShelfGoods[] {
     const name = clean(g.GoodsName, 200) ?? "";
     const offers = list<any>("infoprice", g.Offers, "Offers").map((o) => offerOf(o, chains));
     return {
-      id: String(g.GoodsId),
+      id: String(number("infoprice", g.GoodsId, "GoodsId")),
       name,
       // The brand has no field of its own, but most names have it in quotes.
       brand: /"([^"]+)"/.exec(name)?.[1],
