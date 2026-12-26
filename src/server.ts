@@ -95,7 +95,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
   const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };
 
   const server = new McpServer(
-    { name: "beldostavki", version: "0.3.0" },
+    { name: "beldostavki", version: "0.3.1" },
     {
       // Not every client shows this to the model, so each rule that matters is also in a tool description.
       instructions:
