@@ -80,3 +80,28 @@ test("nothing is sent after the time of the call has ended", async () => {
   await assert.rejects(api.call("GET", "self", { signal: AbortSignal.abort() }), NotAttempted);
   assert.equal(sent, 0);
 });
+
+test("a store whose name is not found is unreachable because of the computer's network, not silent", async () => {
+  const failing = (code: string) => (async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) }); }) as unknown as typeof fetch;
+  let pauses = 0;
+  const edostavka = (token: string | undefined, code: string) =>
+    new EdostavkaApi(() => token, failing(code), { pause: { read: () => 0, save: () => void pauses++ }, intervalMs: 0 });
+  const calls: [name: string, call: (code: string) => Promise<unknown>][] = [
+    ["Gippo", (code) => new SiteApi(GIPPO, () => "t", failing(code)).call("GET", "self")],
+    ["Green", (code) => new SiteApi(GREEN, () => "t", failing(code)).call("GET", "users/me")],
+    ["Edostavka", (code) => edostavka("t", code).call("GET", "basket")],
+    // A guest starts with the home page.
+    ["Edostavka", (code) => edostavka(undefined, code).call("POST", "search/full", { guestAllowed: true })],
+  ];
+  for (const [name, call] of calls) {
+    for (const [code, message] of [["ENOTFOUND", /could not find .*DNS/], ["EAI_AGAIN", /could not find .*DNS/], ["ECONNRESET", /is not responding/]] as const) {
+      await assert.rejects(call(code), (e) => {
+        assert.ok(e instanceof Unreachable && !(e instanceof Blocked));
+        assert.match(e.message, message);
+        assert.ok(e.message.includes(name));
+        return true;
+      });
+    }
+  }
+  assert.equal(pauses, 0);
+});

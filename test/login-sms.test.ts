@@ -326,3 +326,50 @@ test("a page with a server error means that the store is down, any other page is
     globalThis.fetch = real;
   }
 });
+
+test("the page says that the store's name was not found, before and after the code", { timeout: 10_000 }, async () => {
+  const real = globalThis.fetch;
+  let code = "";
+  /** Requests whose path has this in it fail; an empty text fails all of them. */
+  let lostAt = "";
+  const store = (async (input: any, init: any) => {
+    const url = String(input);
+    if (url.startsWith("http://127.0.0.1")) return real(input, init);
+    const path = new URL(url).searchParams.get("path") ?? new URL(url).pathname;
+    if (path.includes(lostAt)) throw new TypeError("fetch failed", { cause: Object.assign(new Error(code), { code }) });
+    return new Response(JSON.stringify({ token: "good" }), { headers: [["set-cookie", "Authorization=good"], ["set-cookie", "apiToken=good"]] });
+  }) as typeof fetch;
+  const pause = { until: 0 };
+  const edostavka = () =>
+    edostavkaSms((token) => new EdostavkaApi(token, store, { pause: { read: () => pause.until, save: (until) => void (pause.until = until) }, intervalMs: 0 }));
+  globalThis.fetch = store;
+  try {
+    for (const [site, sms, check] of [
+      [() => SMS_SITES.gippo, "guest/v2/auth", "self"],
+      [() => SMS_SITES.green, "auth/login", "users/me"],
+      [edostavka, "sms-send", "user/short-profile"],
+    ] as const) {
+      for (const [failure, message] of [["ENOTFOUND", /не нашёл адрес магазина.*интернет, VPN или DNS/], ["EAI_AGAIN", /не нашёл адрес магазина/], ["ECONNRESET", /^Магазин не отвечает/]] as const) {
+        code = failure;
+        // Edostavka is asked for its home page first.
+        for (lostAt of ["", sms]) {
+          resetCooldown();
+          await withPage(site(), async (post) => assert.match((await post("/phone", { v: "+375291234567", terms: true })).error, message));
+        }
+      }
+      for (const [failure, message] of [["ENOTFOUND", /^Код принят.*не нашёл адрес магазина/], ["ECONNRESET", /^Код принят, но проверить вход не удалось\. Попробуй позже с новым кодом\.$/]] as const) {
+        code = failure;
+        lostAt = check;
+        resetCooldown();
+        const { saved } = await withPage(site(), async (post) => {
+          assert.deepEqual(await post("/phone", { v: "+375291234567", terms: true }), {});
+          assert.match((await post("/code", { v: "1234" })).error, message);
+        });
+        assert.deepEqual(saved, []);
+      }
+    }
+    assert.equal(pause.until, 0);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
