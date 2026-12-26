@@ -209,9 +209,13 @@ function accept(side: Side, wanted: Wanted[], lookups: Lookup[], outcomes: Outco
     const choice = outcome.value && choiceOf(lookup, outcome.value, source);
     if (!choice) return;
     const { product, quantity } = choice;
-    // Two ways may lead to the same product. One that cannot be ordered is told, and something else is looked for.
-    if (!side.unavailable.some((u) => u.item === want.item && u.id === product.id)) place(side, choice);
-    if (!problem(product, quantity)) done.add(want);
+    // Two ways may lead to the same product, with different amounts. One that cannot be ordered is told once, and something else is looked for.
+    const isSame = (u: { item: string; id: string }) => u.item === want.item && u.id === product.id;
+    if (!problem(product, quantity)) {
+      side.unavailable = side.unavailable.filter((u) => !isSame(u));
+      side.lines.push(choice);
+      done.add(want);
+    } else if (!side.unavailable.some(isSame)) place(side, choice);
   });
   return wanted.filter((want) => !done.has(want));
 }

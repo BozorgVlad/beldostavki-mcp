@@ -135,7 +135,9 @@ async function lookUp(shop: Store, before: Cart, changes: Change[], earlier: Sna
     }
     const product = outcome.value;
     names.set(id, product.name);
-    const amount = limitOf(product, quantity);
+    // An amount that was in the cart need not be whole steps, so only what the store does not sell at once is cut.
+    const fits = quantity <= (product.maxQuantity ?? Infinity);
+    const amount = earlier && fits ? quantity : limitOf(product, quantity);
     const reason = refusalOf(product, amount, Boolean(earlier));
     if (reason) {
       failures.set(id, { status: "failed", reason });

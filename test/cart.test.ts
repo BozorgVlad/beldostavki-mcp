@@ -456,6 +456,13 @@ test("an amount that was in the cart comes back, whatever the step", async () =>
   const fake = fakeStore({ cart: {} });
   await update(fake, {}, { restore: "old", snapshots: kept(earlier({ box: 3, bananas: 2.5 })) });
   assert.deepEqual([...fake.cart], [["box", 3], ["bananas", 2.5]]);
+  // The store sells 15 at once, though whole boxes of 6 make only 12.
+  const most = fakeStore({ cart: {} });
+  await update(most, {}, { restore: "old", snapshots: kept(earlier({ box: 15 })) });
+  assert.deepEqual([...most.cart], [["box", 15]]);
+  const more = fakeStore({ cart: {} });
+  await update(more, {}, { restore: "old", snapshots: kept(earlier({ box: 16 })) });
+  assert.deepEqual([...more.cart], [["box", 12]]);
 });
 
 test("the earlier cart is looked up under the lock, when the login can no longer change", async () => {

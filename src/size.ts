@@ -20,8 +20,8 @@ function toSize(count: string, amount: string, unit: string): Size {
   return { amount: Math.round(total * 100) / 100, unit: unit === "л" || unit === "мл" ? "ml" : "g" };
 }
 
-/** Names are short. A longer text is not one, and could keep these patterns busy for seconds. */
-const prepared = (text: string | undefined) => (text ?? "").slice(0, 300).toLowerCase().replace(/[‐-―−]/g, "-");
+/** Names are short. A longer text is not one, and could keep these patterns busy for seconds. A site may give something else than a text. */
+const prepared = (text: unknown) => (typeof text === "string" ? text : "").slice(0, 300).toLowerCase().replace(/[‐-―−]/g, "-");
 const ranges = (text: string) =>
   [...text.matchAll(RANGE)]
     .map(([, min, max, unit]) => ({ min: number(min!), max: number(max!), unit: unit! }))

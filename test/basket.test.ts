@@ -299,6 +299,16 @@ test("an approved substitute is kept, used where the same goods are missing, and
   await assert.rejects(compare({ gippo }, [{ ...item("пломбир", pick("gippo", "a", "similar")), approved: true }]), /no pick with match exact/);
 });
 
+test("a remembered pair above the limit of the store does not hide the approved amount of the same product", async () => {
+  const gippo = fakeStore({ goods: [product("a", 2)] });
+  const edostavka = fakeStore({ goods: [product("1", 3, { maxQuantity: 3 })] });
+  const { preferences } = fakePreferences([{ store: "gippo", id: "a", take: "edostavka", takeId: "1", times: 0.5 }]);
+  const { memory } = fakeMemory([{ gippo: "a", edostavka: "1" }]);
+  const { stores } = await compare({ gippo, edostavka }, [item("сыр", pick("gippo", "a", "exact", 5))], memory, { preferences });
+  assert.deepEqual(stores.edostavka.lines.map((l: any) => [l.id, l.quantity, l.source]), [["1", 3, "approved"]]);
+  assert.deepEqual([stores.edostavka.unavailable, stores.edostavka.notPicked], [undefined, undefined]);
+});
+
 test("substitutes that could not be saved are told, and the prices stay", async () => {
   const log = mock.method(console, "error", () => {});
   const preferences: Preferences = { ...fakePreferences().preferences, change: () => { throw new ShopError("preferences.json is damaged"); } };

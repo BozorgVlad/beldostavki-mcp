@@ -401,8 +401,10 @@ export class Gippo implements AddressStore {
   }
 
   async #readGuestMarket(): Promise<RawMarket> {
-    const { market_id } = await this.api.call<{ market_id: number }>("GET", "guest/initial-data", { guest: true });
-    if (!market_id) throw new SiteChanged("gippo", "no market_id");
-    return this.api.call<RawMarket>("GET", `guest/markets/${market_id}`, { guest: true });
+    const data = await this.api.call<{ market_id?: number } | null>("GET", "guest/initial-data", { guest: true });
+    if (!data?.market_id) throw new SiteChanged("gippo", "no market_id");
+    const market = await this.api.call<RawMarket | null>("GET", `guest/markets/${data.market_id}`, { guest: true });
+    if (!market) throw new SiteChanged("gippo", "no market");
+    return market;
   }
 }

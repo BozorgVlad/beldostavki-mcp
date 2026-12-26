@@ -19,9 +19,10 @@ export function clean(value: unknown, max = 1_500): string | undefined {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-/** A missing list means the site changed. Never show it as "nothing found". */
+/** A missing list, or a gap in it, means the site changed. Never show it as "nothing found". */
 export function list<T>(store: SourceName, value: T[] | null | undefined, name: string): T[] {
   if (!Array.isArray(value)) throw new SiteChanged(store, `no ${name}`);
+  if (value.some((entry) => entry == null)) throw new SiteChanged(store, `an empty entry in ${name}`);
   return value;
 }
 

@@ -26,7 +26,7 @@ interface RawProduct {
 }
 interface RawProperty { propertyName: string; propertyValue?: string[] | null }
 interface RawReviews { ratings?: Record<string, number>; reviews?: { rating?: number; reviewDate?: number; review?: string }[] }
-interface RawCard { product?: RawProduct; review?: RawReviews }
+interface RawCard { product?: RawProduct; review?: RawReviews | null }
 interface RawBasket { availableItems?: RawProduct[]; unavailableItems?: RawProduct[]; basketPrice?: { paymentAmount?: number }; expressDeliveryPrice?: number }
 interface RawSearch { listing?: { products?: RawProduct[]; productsAmount?: number }; correction?: string }
 interface RawOrder { id: number; createdAt?: number; totalPrice?: number; products?: RawProduct[] }
@@ -140,9 +140,9 @@ function minimumsOf(slots: RawSlot[] | undefined): number[] {
 }
 
 /** What buyers wrote. Their names are never returned. */
-function reviewsView({ ratings = {}, reviews = [] }: RawReviews = {}) {
-  const byStars = [5, 4, 3, 2, 1].map((stars) => [stars, ratings[`rating${stars}Count`] ?? 0] as const).filter(([, count]) => count);
-  const latest = reviews.filter((r) => r.review?.trim()).slice(0, 10);
+function reviewsView(raw: RawReviews | null | undefined) {
+  const byStars = [5, 4, 3, 2, 1].map((stars) => [stars, raw?.ratings?.[`rating${stars}Count`] ?? 0] as const).filter(([, count]) => count);
+  const latest = (raw?.reviews ?? []).filter((r) => r.review?.trim()).slice(0, 10);
   return {
     ratingsByStars: byStars.length ? Object.fromEntries(byStars) : undefined,
     latestReviews: latest.map((r) => ({ rating: r.rating, date: day(r.reviewDate), text: clean(r.review, 300) })),
@@ -191,9 +191,9 @@ export class Edostavka implements Store {
     const results = await eachQuery(queries, async (query) => {
       // Always send the sort: the site remembers the last one for the session.
       const body = { query, limit, pageNumber: page, sortId: SORTS[sort] };
-      const { listing, correction } = await this.api.call<RawSearch>("POST", "search/full", { body, guest: true, cache: true, signal });
-      const products = list("edostavka", listing?.products, "listing.products").map(toProduct);
-      return { total: listing?.productsAmount, correctedTo: clean(correction, 100), products };
+      const answer = await this.api.call<RawSearch | null>("POST", "search/full", { body, guest: true, cache: true, signal });
+      const products = list("edostavka", answer?.listing?.products, "listing.products").map(toProduct);
+      return { total: answer?.listing?.productsAmount, correctedTo: clean(answer?.correction, 100), products };
     });
     return { note: await this.#note(signal), results };
   }
@@ -240,7 +240,7 @@ export class Edostavka implements Store {
     // Asked before the cards: one of them may find that a refused login works again, but the cached prices are a guest's.
     const guest = this.api.asGuest;
     const searched = this.api.cached<RawSearch>("search/full").flatMap((answer) => answer?.listing?.products ?? []);
-    const lastFound = new Map(searched.map((p) => [String(p.productId), p]));
+    const lastFound = new Map(searched.map((p) => [String(p?.productId), p]));
     const isAvailable = (p: RawProduct | undefined) => Boolean(p?.restInformation?.isAvailable);
     const products = await each(ids, async (id) => {
       const p = lastFound.get(id);
@@ -252,10 +252,10 @@ export class Edostavka implements Store {
     return { products, note: guest ? GUEST : await this.#note(signal) };
   }
 
-  async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review?: RawReviews }> {
-    const { product, review } = await found("edostavka", this.api.call<RawCard>("GET", `product/${id}`, { guest: true, cache, signal }));
-    if (!product) throw new SiteChanged("edostavka", "no product");
-    return { product, review };
+  async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review: RawCard["review"] }> {
+    const card = await found("edostavka", this.api.call<RawCard | null>("GET", `product/${id}`, { guest: true, cache, signal }));
+    if (!card?.product) throw new SiteChanged("edostavka", "no product");
+    return { product: card.product, review: card.review };
   }
 
   async cart(signal?: AbortSignal, { delivery: terms = true, beforeChange = false } = {}): Promise<Cart> {

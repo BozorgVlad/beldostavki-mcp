@@ -196,6 +196,16 @@ test("one broken order keeps the others, and time running out keeps what was rea
   assert.match((await late.shop.orders(2, time.signal))[1]!.error!, /ran out of time/);
 });
 
+test("an empty answer means that the site changed", async () => {
+  const search = (path: string, data: unknown) =>
+    fakeSite({ signedIn: false, intercept: (r) => (r === `GET guest/${path}` ? json(data) : undefined) }).shop.search(["а"], { limit: 5, page: 1, sort: "relevance" });
+  await assert.rejects(search("initial-data", null), SiteChanged);
+  await assert.rejects(search("markets/73", null), SiteChanged);
+  await assert.rejects(search("shop/products", null), SiteChanged);
+  await assert.rejects(search("shop/products", { data: [null] }), SiteChanged);
+  assert.equal((await search("shop/products", { data: [{ id: "a", title: 5 }] })).results.length, 1);
+});
+
 test("a missing quantity is an error for goods in the cart and unknown for goods set aside", async () => {
   const answer = (products: object[], unavailable_products: object[]) =>
     fakeSite({ intercept: (r) => (r === "GET shop/basket" ? json({ data: { market: { id: 22 }, products, unavailable_products } }) : undefined) }).shop.cart();

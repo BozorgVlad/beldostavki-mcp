@@ -67,6 +67,19 @@ test("a price that the site leaves empty is unknown, not a zero", async () => {
   assert.equal((await shop.cart(undefined, { delivery: false })).items[0]!.sum, undefined);
 });
 
+test("an empty answer means that the site changed, and spoils only its own product", async () => {
+  const { shop } = shopWith({ "search/full": null, "product/1": null, "product/2": { product: { ...sourCream, productId: 2 }, review: null } });
+  await assert.rejects(shop.search(["а"], options), SiteChanged);
+  await assert.rejects(shop.product("1"), SiteChanged);
+  const [none, cream] = (await shop.products(["1", "2"])).products as any[];
+  assert.ok(none.error instanceof SiteChanged);
+  assert.equal(cream.value.id, "2");
+  assert.equal((await shop.product("2")).product.id, "2");
+  const gap = shopWith({ "search/full": { listing: { products: [null] } }, "product/2": { product: { ...sourCream, productId: 2 } } }).shop;
+  await assert.rejects(gap.search(["а"], options), SiteChanged);
+  assert.equal(((await gap.products(["2"])).products[0] as any).value.id, "2");
+});
+
 test("only the latest reviews are shown, and goods sold by the box keep their step", async () => {
   const box = { ...sourCream, quantityInfo: { ...sourCream.quantityInfo, startOrderFrom: 6, division: 6 } };
   const { shop } = shopWith({ "product/1357000": { product: box, review: { reviews: Array.from({ length: 30 }, () => ({ rating: 5, review: "Вкусно" })) } } });
