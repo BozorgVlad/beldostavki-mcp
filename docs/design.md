@@ -190,6 +190,8 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 **Barcode rules**
 
 - A match counts only if the barcode on the found product is equal. The search of both stores is loose, and Green's corrects queries.
+- A product that Green found by a barcode is remembered in memory. The next time its price is read again, with all such products in one request, and only a product that is missing there is searched for again.
+- One comparison reads the Green account, address and store once. Carts and writes read them every time.
 - Only codes of 8, 12, 13 or 14 digits are used. In-store codes are not: 13 digits starting with 2 (or 14 starting with 02), and 8 digits starting with 0 or 2.
 - Goods sold by weight never match a piece.
 

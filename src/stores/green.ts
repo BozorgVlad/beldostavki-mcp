@@ -186,6 +186,11 @@ function activeAddress(user: RawUser, saved: RawAddress[]): RawAddress | undefin
 }
 
 interface Context { user?: RawUser; storeId: number }
+/** Kept between calls, as neither changes. Prices are never kept. */
+class KnownCodes {
+  readonly ofId = new Map<string, string[]>();
+  readonly idOf = new Map<string, number>();
+}
 
 const NO_ADDRESS = "No delivery address is chosen in the Green account. Ask the user to choose one on green-dostavka.by; get_delivery_address lists the saved ones.";
 function noteFor({ user }: Context): string | undefined {
@@ -195,13 +200,18 @@ function noteFor({ user }: Context): string | undefined {
 
 export class Green implements AddressStore {
   #stores: Promise<RawStore[]> | undefined;
-  readonly #codes = new Map<string, string[]>();
+  /** Only inside one comparison. */
+  #kept: Promise<Context> | undefined;
   /** The site sends its own copy of the cart over the one on the server. We can neither see nor clear that copy. */
   readonly checkout =
     `${CHECKOUT} The cart opens from the header of the page. Tell them before they open the site: if the cart in their browser is not empty, the site replaces this cart with it. ` +
     "Then they should use a private window and sign in there, or empty the cart on the site first, let you fill it again and reload the page.";
 
-  constructor(private readonly api = new SiteApi(GREEN)) {}
+  constructor(private readonly api = new SiteApi(GREEN), private readonly codes = new KnownCodes(), private readonly keepsContext = false) {}
+
+  forOneComparison() {
+    return new Green(this.api, this.codes, true);
+  }
 
   isId(id: string) {
     return /^[1-9]\d{0,14}$/.test(id);
@@ -238,23 +248,34 @@ export class Green implements AddressStore {
 
   /** Codes do not change, so a card is read for them only once. */
   async barcodes(ids: string[], signal?: AbortSignal) {
-    const isKnown = ids.every((id) => this.#codes.has(id));
+    const isKnown = ids.every((id) => this.codes.ofId.has(id));
     const ctx = isKnown ? undefined : await this.#context(signal);
     return each(ids, async (id) => {
-      const codes = this.#codes.get(id) ?? barcodesOf(await this.#card(id, ctx!, signal));
-      this.#codes.set(id, codes);
+      const codes = this.codes.ofId.get(id) ?? barcodesOf(await this.#card(id, ctx!, signal));
+      this.codes.ofId.set(id, codes);
       return codes;
     }, AT_ONCE);
   }
 
   async byBarcode(codes: string[][], signal?: AbortSignal) {
     const ctx = await this.#context(signal);
+    const idOf = (same: string[]) => same.map((code) => this.codes.idOf.get(code)).find((id) => id !== undefined);
+    const knownIds = [...new Set(codes.map(idOf).filter((id) => id !== undefined))];
+    let listed: Promise<RawProduct[]> | undefined;
     return each(codes, async (same) => {
+      const id = idOf(same);
+      if (id !== undefined) {
+        const p = (await (listed ??= this.#list(knownIds, ctx.storeId, signal))).find((one) => one.id === id);
+        if (p) return toProduct(p);
+      }
       for (const code of same) {
         const { ids } = await this.#find(code, ctx, { limit: 1, page: 1, sort: "relevance" }, signal);
         // The search corrects queries and may return something else, so only an equal code counts.
         const p = ids[0] ? await this.#card(String(ids[0]), ctx, signal) : undefined;
-        if (p && barcodesOf(p).some((c) => same.includes(c))) return toProduct(p);
+        const equal = p && barcodesOf(p).filter((c) => same.includes(c));
+        if (!equal?.length) continue;
+        for (const c of equal) this.codes.idOf.set(c, p!.id);
+        return toProduct(p!);
       }
       return undefined;
     }, AT_ONCE);
@@ -384,7 +405,9 @@ export class Green implements AddressStore {
   }
 
   async delivery(signal?: AbortSignal) {
-    return termsOf(await this.api.call<RawUser>("GET", "users/me", { signal }));
+    const { user } = await this.#context(signal);
+    if (!user) throw new LoginRequired("green");
+    return termsOf(user);
   }
 
   async #addresses(signal?: AbortSignal) {
@@ -427,7 +450,15 @@ export class Green implements AddressStore {
     }
   }
 
-  async #context(signal?: AbortSignal): Promise<Context> {
+  #context(signal?: AbortSignal): Promise<Context> {
+    if (!this.keepsContext) return this.#readContext(signal);
+    return (this.#kept ??= this.#readContext(signal).catch((e: unknown) => {
+      this.#kept = undefined;
+      throw e;
+    }));
+  }
+
+  async #readContext(signal?: AbortSignal): Promise<Context> {
     const user = await ifSignedIn(this.api.call<RawUser>("GET", "users/me", { signal }));
     if (isPickup(user)) return { user, storeId: user?.pickUpStoreId ?? DEFAULT_STORE_ID };
     return { user, storeId: user?.deliveryAddress ? await this.#storeOf(user.deliveryAddress, signal) : DEFAULT_STORE_ID };

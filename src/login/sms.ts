@@ -48,7 +48,9 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
   } catch {
     throw new PageError(NO_ANSWER);
   }
-  if (text.trimStart().startsWith("<")) throw new PageError("Сайт показывает проверку вместо ответа. Попробуй позже.");
+  if (text.trimStart().startsWith("<")) {
+    throw new PageError(res.status >= 500 ? NO_ANSWER : "Сайт показывает проверку вместо ответа. Попробуй позже.");
+  }
   let data: any;
   try {
     data = JSON.parse(text);

@@ -17,8 +17,8 @@ const PASSED = { value: "", until: 0 };
 
 interface CallOptions {
   body?: unknown;
-  /** Works without a login: falls back to a guest session. */
-  guest?: boolean;
+  /** Public data: sent with the saved login if there is one, else or after a refusal as a guest. */
+  guestAllowed?: boolean;
   /** Repeats of the same request within a few minutes get the same answer. A function says whether an answer is worth keeping. */
   cache?: boolean | ((data: any) => boolean);
   /** Stops before the next request; a request already sent is never cut off. */
@@ -105,31 +105,31 @@ export class EdostavkaApi {
     return tokenIn(answer.cookies) ?? token;
   }
 
-  async #send(method: string, path: string, { body, guest, cache, signal }: CallOptions): Promise<unknown> {
+  async #send(method: string, path: string, { body, guestAllowed, cache, signal }: CallOptions): Promise<unknown> {
     if (signal?.aborted) throw new NotAttempted();
-    const own = this.#ownToken(guest);
+    const own = this.#ownToken(guestAllowed);
     const answers = this.#cache;
     const key = JSON.stringify([own, method, path, body]);
     for (const [oldKey, { until }] of answers) if (until <= Date.now()) answers.delete(oldKey);
     const cached = cache && answers.get(key);
     if (cached) return cached.data;
-    const data = await this.#request(own, method, path, { body, guest, signal });
+    const data = await this.#request(own, method, path, { body, guestAllowed, signal });
     const isKept = typeof cache === "function" ? cache(data) : cache;
     if (isKept) answers.set(key, { until: Date.now() + CACHE_MS, own, path, data });
     return data;
   }
 
   /** With the saved login first, then for public data as a guest. */
-  async #request(own: string | undefined, method: string, path: string, { body, guest, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
+  async #request(own: string | undefined, method: string, path: string, { body, guestAllowed, signal }: Omit<CallOptions, "cache">): Promise<unknown> {
     const request: SessionRequest = (token, mayBeExpired) => this.#ask(token, method, path, body, signal, mayBeExpired);
 
     const refusedLately = own === this.#refused?.token && Date.now() < (this.#refused?.until ?? 0);
-    const answer = own && !(guest && refusedLately) ? await this.#requestSignedIn(own, request) : undefined;
+    const answer = own && !(guestAllowed && refusedLately) ? await this.#requestSignedIn(own, request) : undefined;
     if (answer && !rejected(answer)) return dataOf("edostavka", answer, messageOf);
-    if (guest) return dataOf("edostavka", await this.#requestAsGuest(request, signal), messageOf);
+    if (guestAllowed) return dataOf("edostavka", await this.#requestAsGuest(request, signal), messageOf);
 
     // Expired login or a block? If the same data is still open to guests, it is the login.
-    if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guest: true, signal });
+    if (answer && isPage(answer)) await this.#request(undefined, "GET", "user/short-profile", { guestAllowed: true, signal });
     // Guests are let in and this session is not. A new login would meet the same check, so it is not asked for; nor is there a reason for a pause.
     if (answer && isCheck(answer)) throw new Blocked("edostavka");
     throw new LoginRequired("edostavka");
