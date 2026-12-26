@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { Busy, NotAttempted } from "../src/errors.js";
+import { Busy, NotAttempted, ShopError } from "../src/errors.js";
 import { saveLogin, withLock } from "../src/lock.js";
 
 // Never the name of a real store: a client may be using it now.
@@ -60,4 +60,14 @@ test("another process waits too, and the lock of a killed one is free", { timeou
   } finally {
     other.kill();
   }
+});
+
+test("a lock file that cannot be opened stops the change and is named", { skip: process.platform !== "darwin" }, async () => {
+  mkdirSync(join(home, ".beldostavki-mcp", `${name}-broken.lock`), { recursive: true });
+  let ran = false;
+  await assert.rejects(
+    withLock("green", async () => void (ran = true), { name: `${name}-broken` }),
+    (e: ShopError) => e instanceof ShopError && e.message.includes(`${name}-broken.lock`) && /nothing was changed/i.test(e.message),
+  );
+  assert.equal(ran, false);
 });

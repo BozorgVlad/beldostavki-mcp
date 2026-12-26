@@ -1,6 +1,6 @@
 # 24. The lock between processes on macOS and Linux too
 
-Date: 2026-12-26 · Status: accepted, not tried on Linux
+Date: 2026-12-26 · Status: accepted
 
 ## Context
 
@@ -26,6 +26,7 @@ The waiting, `busy` and the order inside one process stay the same.
 
 ## Consequences
 
-- On Linux it has only been written from the documentation of Node.js. The test of two processes runs there too, but nobody has run it yet.
+- The test of two processes runs in CI on Windows, macOS and Linux. No client was tried live on Linux.
+- If the lock file cannot be opened, nothing is changed and the answer names the file.
 - On Linux, processes in different containers do not see each other's lock.
 - On another system there is still a lock inside one process only.

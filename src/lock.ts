@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Busy, NotAttempted } from "./errors.js";
+import { Busy, NotAttempted, ShopError } from "./errors.js";
 import { sessions } from "./session.js";
 import type { StoreName } from "./stores/types.js";
 
@@ -30,14 +30,15 @@ async function listen(path: string): Promise<Release | undefined> {
 
 /** The file stays: if it were deleted, one process could lock the old file and another a new one. */
 function lockFile(file: string): Release | undefined {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     // Without O_NONBLOCK the whole server would stand still until the lock is free.
     const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK, 0o600);
     return () => closeSync(fd);
   } catch (e) {
     if (isTaken(e, ["EAGAIN"])) return undefined;
-    throw e;
+    console.error("Could not open the lock file", e);
+    throw new ShopError(`The lock file ${file} cannot be opened, so nothing was changed. Tell the user to check the permissions of this file and its folder.`);
   }
 }
 

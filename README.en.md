@@ -151,7 +151,7 @@ To order, sign in on the site with the same phone number as here, or you will se
 
 ### Several programs at once
 
-Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. This was checked on Windows and macOS, not yet on Linux. Your own browser and phone are never locked out.
+Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. Tests with two processes check this on Windows, macOS and Linux. Your own browser and phone are never locked out.
 
 ### Files on your computer
 
