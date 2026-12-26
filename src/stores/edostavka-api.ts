@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Blocked, LoginRequired, NotAttempted, Unreachable } from "../errors.js";
+import { Blocked, LoginRequired, NotAttempted, Unreachable, unreachable } from "../errors.js";
 import { PAUSE_MS, readPause, savePause } from "./edostavka-pause.js";
 import { sessions } from "../session.js";
 import { dataOf } from "./shared.js";
@@ -248,8 +248,8 @@ export class EdostavkaApi {
         redirect: "follow",
         signal: AbortSignal.timeout(REQUEST_MS),
       });
-    } catch {
-      throw new Unreachable("edostavka");
+    } catch (e) {
+      throw unreachable("edostavka", e);
     }
     if (home.status === 200) return home;
     await home.body?.cancel().catch(() => {});
@@ -280,8 +280,8 @@ export class EdostavkaApi {
         signal: AbortSignal.timeout(REQUEST_MS),
       });
       answer = { status: res.status, ok: res.ok, cookies: res.headers.getSetCookie(), text: await textOf(res) };
-    } catch {
-      throw new Unreachable("edostavka");
+    } catch (e) {
+      throw unreachable("edostavka", e);
     }
     if (blocked(answer) && !(mayBeExpired && rejected(answer))) throw this.#block();
     return answer;

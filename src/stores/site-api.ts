@@ -1,4 +1,4 @@
-import { Blocked, LoginRequired, NotAttempted, Unreachable } from "../errors.js";
+import { Blocked, LoginRequired, NotAttempted, Unreachable, unreachable } from "../errors.js";
 import { sessions } from "../session.js";
 import { dataOf } from "./shared.js";
 import type { SourceName } from "./types.js";
@@ -91,8 +91,8 @@ export class SiteApi {
         signal: AbortSignal.timeout(REQUEST_MS),
       });
       text = await textOf(res);
-    } catch {
-      throw new Unreachable(store);
+    } catch (e) {
+      throw unreachable(store, e);
     }
     // The body comes before the status: a page instead of data is a check for programs, not a lost login.
     if (text.trimStart().startsWith("<")) throw res.status >= 500 ? new Unreachable(store) : new Blocked(store);

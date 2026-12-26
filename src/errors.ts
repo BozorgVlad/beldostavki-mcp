@@ -17,6 +17,19 @@ export class Unreachable extends ShopError {
   }
 }
 
+/** The computer could not find the site by its name. That is about its own network, not about the store. */
+export class NameNotFound extends Unreachable {
+  constructor(store: SourceName) {
+    super(store, `This computer could not find the network address of ${LABEL[store]}'s site. This is not a refusal by the store. Ask the user to check the internet connection, VPN or DNS.`);
+  }
+}
+
+/** The error for a request that failed without an answer. `fetch` keeps the reason in `cause`. */
+export function unreachable(store: SourceName, e: unknown): Unreachable {
+  const code = (e as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+  return code === "ENOTFOUND" || code === "EAI_AGAIN" ? new NameNotFound(store) : new Unreachable(store);
+}
+
 const minskTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Minsk", hour: "2-digit", minute: "2-digit" });
 
 /** The site refuses requests from programs. Everything that stops when the site is unreachable stops here too. */
