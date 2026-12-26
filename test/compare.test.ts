@@ -144,7 +144,7 @@ test("stores that share nothing are not compared", () => {
 test("a large pack does not make a second delivery look worth it, whatever the order of the stores", () => {
   const rice = (price: number, size: string) => piece(price, { name: `Рис ${size}` });
   const green = [choice("rice", rice(6.5, "1 кг")), choice("meat", piece(60))];
-  const gippo = [choice("rice", rice(25, "5 кг"), 1, { match: "similar" })];
+  const gippo = [choice("rice", rice(25, "5 кг"), 1, { match: "similar", approved: true })];
   const terms: Terms = new Map([["gippo", { price: 5, freeFrom: 60 }], ["green", { price: 4.99, freeFrom: 55 }]]);
   for (const choices of [new Map([["gippo", gippo], ["green", green]]), new Map([["green", green], ["gippo", gippo]])] as Choices[]) {
     assert.deepEqual(plain(split(["rice", "meat"], choices, terms, new Map([["rice", green[0]!]]))).withDelivery, 66.5);
@@ -229,4 +229,47 @@ test("a single store tells apart what it does not have and what nobody approved"
   ]);
   const { singleStore } = plain(split(["meat", "milk", "eggs", "tea", "bag"], choices, new Map([["gippo", { price: 5, freeFrom: 60 }], ["green", { price: 4.99, freeFrom: 55 }]])));
   assert.deepEqual([singleStore.store, singleStore.missing, singleStore.onlySubstitute], ["gippo", ["bag"], ["tea"]]);
+});
+
+test("a store whose delivery price is unknown does not win because of that", () => {
+  const coffee = (gippo: number, green: number): Choices => new Map([["gippo", [choice("кофе", piece(gippo))]], ["green", [choice("кофе", piece(green))]]]);
+  const known: Terms = new Map([["gippo", flat(5)], ["green", null]]);
+  assert.deepEqual(plain(split(["кофе"], coffee(40, 41), known)), {
+    goodsTotal: 40, withDelivery: 45, deliveries: 1, stores: { gippo: { goodsTotal: 40, deliveryPrice: 5, items: ["кофе"] } },
+    singleStore: { store: "green", goodsTotal: 41, deliveryUnknown: ["green"] },
+  });
+  // Dearer whatever the delivery costs.
+  assert.equal(split(["кофе"], coffee(40, 46), known).singleStore, undefined);
+});
+
+test("with no delivery price known a list is not torn apart for kopecks", () => {
+  const three = (a: number, b: number, c: number) => [choice("a", piece(a)), choice("b", piece(b)), choice("c", piece(c))];
+  const choices: Choices = new Map([["edostavka", three(3, 6.05, 5.05)], ["gippo", three(3.05, 6, 5.05)], ["green", three(3.05, 6.05, 5.01)]]);
+  const { deliveries, goodsTotal, deliveryUnknown } = split(["a", "b", "c"], choices);
+  assert.deepEqual([deliveries, goodsTotal, deliveryUnknown], [1, 14.1, ["edostavka"]]);
+});
+
+test("ten eggs do not look cheaper than twenty", () => {
+  const eggs = (price: number, count: string) => piece(price, { name: `Яйца ${count}` });
+  const twenty = choice("яйца", eggs(6, "20 шт"));
+  const ten = choice("яйца", eggs(3.4, "10 шт"), 1, { match: "similar", approved: true });
+  const choices: Choices = new Map([["gippo", [twenty]], ["green", [ten]]]);
+  const wanted = new Map([["яйца", twenty]]);
+  const plan = split(["яйца"], choices, new Map([["gippo", flat(5)], ["green", flat(5)]]), wanted);
+  assert.deepEqual([Object.keys(plan.stores), plan.amountsUnknown], [["gippo"], undefined]);
+  assert.equal(plain(compared(["яйца"], choices, wanted))[0].green, 6.8);
+  assert.deepEqual(plain(lineView(ten, twenty)), { item: "яйца", id: "1", quantity: 1, match: "similar", sum: 3.4, amount: "10 pcs", differs: "10 pcs, wanted 20 pcs", sumSameAmount: 6.8 });
+});
+
+test("a split names the goods whose amounts could not be compared", () => {
+  const choices: Choices = new Map([["gippo", [choice("сыр", piece(6, { name: "Сыр 300 г" })), choice("чай", piece(2))]], ["green", [choice("сыр", piece(3, { name: "Сыр" }))]]]);
+  assert.deepEqual(split(["сыр", "чай"], choices, new Map([["gippo", flat(0)], ["green", flat(0)]])).amountsUnknown, ["сыр"]);
+});
+
+test("whatever is not exact needs the approval of the user", () => {
+  const stores = (match: "similar" | "substitute", approved?: boolean) => {
+    const choices: Choices = new Map([["gippo", [choice("сметана", piece(4))]], ["green", [choice("сметана", piece(2.5), 1, { match, approved })]]]);
+    return Object.keys(split(["сметана"], choices, new Map([["gippo", flat(5)], ["green", flat(5)]])).stores);
+  };
+  assert.deepEqual([stores("similar"), stores("substitute"), stores("similar", true)], [["gippo"], ["gippo"], ["green"]]);
 });

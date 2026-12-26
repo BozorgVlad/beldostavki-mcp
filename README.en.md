@@ -36,10 +36,10 @@ claude mcp add --scope user beldostavki -- beldostavki-mcp
 
 For a new version, run the first line again and restart Claude. Any other agent that can run local MCP servers starts the same command, `beldostavki-mcp`. If the program cannot find it, give the full paths as in the [steps for agents](docs/install-with-an-agent.md#4-connect-it-to-the-client).
 
-To use only some stores, add `--stores`:
+To use only some stores, add `--stores`. Keep the quotes: PowerShell loses a part of the command without them.
 
 ```bash
-claude mcp add --scope user beldostavki -- beldostavki-mcp --stores gippo,green
+claude mcp add --scope user beldostavki "--" beldostavki-mcp --stores "gippo,green"
 ```
 
 The names of the stores are `edostavka`, `gippo` and `green`.
@@ -47,10 +47,12 @@ The names of the stores are `edostavka`, `gippo` and `green`.
 To compare a cart with prices on the shelf, add `--shelf-prices`:
 
 ```bash
-claude mcp add --scope user beldostavki -- beldostavki-mcp --shelf-prices
+claude mcp add --scope user beldostavki "--" beldostavki-mcp --shelf-prices
 ```
 
 This turns on one more tool, which asks [Infoprice.by](https://infoprice.by). It is not available in the extension for Claude Desktop.
+
+If the server is already added, first remove it with `claude mcp remove --scope user beldostavki`. Both options fit into one command.
 
 ## First requests
 
@@ -118,11 +120,11 @@ The agent takes the products of one store, from a past order, a cart or a search
 - a comparison of the stores over the goods that two or all three of them have, once for the same goods only and once with substitutes;
 - the cheapest way found to split the list between the stores.
 
-Sums are recounted to equal amounts, so a smaller pack does not look cheaper. A substitute says how it differs. The server names no winner.
+Sums are recounted to the same weight, volume or number of pieces, so a smaller pack does not look cheaper. If a delivery price is unknown, for example without a login, the agent says why, and the list stays in one store if it can. Whatever is not exactly the same product gets into the cheapest way only if you agree or nothing else is sold. A substitute says how it differs. The server names no winner.
 
 For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then by a substitute you approved before. Otherwise it offers up to three similar products, which are never counted.
 
-If a pair was remembered wrongly, a later exact pick replaces it. To forget all pairs, delete `matches.json`.
+If a pair was remembered wrongly, tell the agent: it marks the product as a substitute, and the server forgets the pair. To forget all pairs, delete `matches.json`.
 
 ### Prices on the shelf
 
@@ -135,7 +137,7 @@ Delivery and shop do not always charge the same. In a check on 2026-12-26 Edosta
 
 ### Cart
 
-The agent sends the final quantity of each product. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart, what did not work and why, and lines that somebody else changed meanwhile.
+The agent sends the final quantity of each product. Other goods in the cart stay. Something is removed only after everything new is in the cart. The answer lists what is really in the cart and how much there was before, what did not work and why, and lines that somebody else changed meanwhile.
 
 The last twenty carts of each store, before and after changes, are kept on your computer, enough to undo about ten changes. Ask the agent to undo a change or to bring an earlier cart back. This works until you sign in anew. Goods that have run out since, but are still in the cart, stay as they are and do not stop the rest.
 

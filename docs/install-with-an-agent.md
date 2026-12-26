@@ -40,13 +40,13 @@ The first is `<node>`. The server is `<npm root>/beldostavki-mcp/dist/src/index.
 **Claude Code**
 
 ```bash
-claude mcp add --scope user beldostavki -- "<node>" "<npm root>/beldostavki-mcp/dist/src/index.js"
+claude mcp add --scope user beldostavki "--" "<node>" "<npm root>/beldostavki-mcp/dist/src/index.js"
 ```
 
 **Codex**
 
 ```bash
-codex mcp add beldostavki -- "<node>" "<npm root>/beldostavki-mcp/dist/src/index.js"
+codex mcp add beldostavki "--" "<node>" "<npm root>/beldostavki-mcp/dist/src/index.js"
 ```
 
 **Cursor and most other clients** read a JSON file, for Cursor `~/.cursor/mcp.json`. Check the documentation of the client for the place and the name of the outer field. Add the entry to what is there and keep the other servers. In JSON write Windows paths with `/`.
@@ -66,8 +66,10 @@ Options go after the path, only if the user wants them:
 
 | Option | What it does |
 |---|---|
-| `--stores gippo,green` | connects only these stores; the names are `edostavka`, `gippo` and `green` |
+| `--stores "gippo,green"` | connects only these stores; the names are `edostavka`, `gippo` and `green` |
 | `--shelf-prices` | adds a tool that compares a cart with prices on the shelf |
+
+Keep the quotes around `--` and the list: PowerShell loses them otherwise, and the command fails with `unknown option`. If the server is already added, first run `claude mcp remove --scope user beldostavki`.
 
 If the client has a time limit for a tool call, it should be at least 60 seconds.
 

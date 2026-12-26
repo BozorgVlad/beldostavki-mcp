@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parsePercent, parseRange, parseSize, unitPrice } from "../src/size.js";
+import { parseCount, parsePercent, parseRange, parseSize, unitPrice } from "../src/size.js";
 
 const g = (amount: number) => ({ amount, unit: "g" });
 const ml = (amount: number) => ({ amount, unit: "ml" });
@@ -30,7 +30,7 @@ test("an unclear size is unknown, not a guess", () => {
   for (const name of ["Мука в/с №1 500 г", "Barilla № 5 500 г", "Кофе 3 в 1 500 г", "Сыр №5 - 500 г", "Чай 2025 - 0,5 кг"]) assert.deepEqual(parseSize(name), g(500), name);
   // A hostile name must not keep the server busy.
   const began = performance.now();
-  for (const parse of [parseSize, parsePercent, parseRange]) for (const part of ["1", " ", "1 ", "1-", "№ ", "1 в "]) parse(part.repeat(50_000));
+  for (const parse of [parseSize, parsePercent, parseRange, parseCount]) for (const part of ["1", " ", "1 ", "1-", "№ ", "1 в "]) parse(part.repeat(50_000));
   assert.ok(performance.now() - began < 500);
   assert.equal(parseSize("Чай 10 грамм"), undefined);
   assert.equal(parseSize(undefined), undefined);
@@ -68,4 +68,16 @@ test("the end of a code or a grade does not make a size unclear", () => {
 
 test("a dash or a slash before thousands is no code", () => {
   for (const name of ["Сахар –1 500 г", "Мука-1 500 г", "Сахар/1 500 г", "Сахар 1\u00a0500 г"]) assert.equal(parseSize(name), undefined, name);
+});
+
+test("pieces are counted when a name has no weight or volume", () => {
+  const cases: [string, number][] = [
+    ["Яйца куриные С1, 10 шт", 10], ["Яйцо С-1 20шт.", 20], ["Туалетная бумага Papia, 3 слоя, 8 рулонов", 8], ["Бумага туалетная 4 рул.", 4],
+    ["Салфетки 3х100 шт", 300], ["Салфетки 100 шт х 3", 300], ["Чай чёрный 25 пак", 25], ["Кофе в капсулах 10 капс", 10],
+    // The kilograms say for whom the nappies are.
+    ["Салфетки, упаковка 100 шт", 100], ["Губки 5 шт/уп", 5], ["Подгузники 9-14 кг, 62 шт", 62], ["Подгузники 15+ кг 30 шт", 30],
+  ];
+  for (const [name, count] of cases) assert.equal(parseCount(name), count, name);
+  const unclear = ["Сосиски 300-400 г, 6 шт", "Батончик 5 шт по 40 г", "Консервы 300г/170г 2 шт", "Виноград 8-10 шт", "Яйца 10+2 шт", "Зубочистки 1 000 шт", "Зубочистки 1 500 шт", "Бумага 4 рул, 8 рул", "Хлеб 0 шт", "Прокладки 3 упаковки по 10 шт", "Салфетки 2 пачки по 100 шт", "Подгузники 2 уп. x 22 шт", "Палочки 100 шт, 2 уп", "Салфетки 3 по 10 шт", "Хлеб 1 шт", "Салат с 5 штрихами", "Сыр", undefined];
+  for (const name of unclear) assert.equal(parseCount(name), undefined, String(name));
 });

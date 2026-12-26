@@ -166,13 +166,13 @@ For each store:
 - on a line that is not the wanted product, `differs`: another amount, percentage or brand, and `sumSameAmount`, its sum recounted to the wanted amount. The wanted product is the first exact pick of the item. Raw or roasted cannot be told from the fields, so the description asks the agent to say what a name leaves open;
 - `stopped` with the reason, if the store blocked us or went silent in the middle. It gets no more requests in this call;
 - as separate lists: `notPicked` items with their `candidates` or with the reason why they were not looked for; `nothingSimilar`, the names of the items that were looked for in vain; `unavailable` items with the reason, such as `at most 2 can be ordered`; `failed` items whose price could not be read, with the status `failed` or `not_attempted`;
-- `delivery`: only what the store itself supplied, otherwise `null`. The price does not depend on what is in the cart now.
+- `delivery`: only what the store itself supplied, otherwise `null`, with the reason in `deliveryUnknown`. The price does not depend on what is in the cart now.
 
 For the whole call:
 
 - `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper. `amountsUnknown` names the items where they are not;
-- `split`: the cheapest way found to buy the list, with delivery and minimum orders, without card prices. Every group of stores that has all the items is tried; at equal prices the smaller one wins. A `substitute` that the user approved, before or in this call, competes on price like the other goods; one that nobody approved is ignored unless nothing else exists. `substitutes` of a store names the items that are not exact there. At equal prices and as many deliveries the exact goods win. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown` and counted as free. Goods are moved between the stores to reach a free delivery or a minimum order when that saves more than they cost there. This is tried one store after another, so a slightly cheaper way can be missed;
-- `singleStore` in `split`: what one store alone would cost, and what is `missing` there or is sold there only as a substitute that nobody approved (`onlySubstitute`), because a trifle sold in one place can force a second delivery. It is the store with the most items, the cheapest among equals. It is given when the split needs several deliveries, or when another store is cheaper even if what it lacks cost as much as in the split. The server does not judge what is a trifle.
+- `split`: the cheapest way found to buy the list, with delivery and minimum orders, without card prices. Every group of stores that has all the items is tried; at equal prices the smaller one wins. A `similar` product or a `substitute` that the user approved, before or in this call, competes on price like the exact goods; one that nobody approved is ignored unless nothing else exists. `substitutes` of a store names the items that are not exact there. At equal prices and as many deliveries the exact goods win. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown`, and as few of them as possible are used, whatever the prices of the goods. `amountsUnknown` names the items whose offers could not be recounted to one amount. Goods are moved between the stores to reach a free delivery or a minimum order when that saves more than they cost there. This is tried one store after another, so a slightly cheaper way can be missed;
+- `singleStore` in `split`: what one store alone would cost, and what is `missing` there or is sold there only as a substitute that nobody approved (`onlySubstitute`), because a trifle sold in one place can force a second delivery. It is the store with the most items, the cheapest among equals. It is given when the split needs several deliveries, or when another store is cheaper even if what it lacks cost as much as in the split. The delivery is not in its price if `deliveryUnknown` names it. The server does not judge what is a trifle.
 
 Bags are never part of goods totals.
 
@@ -202,15 +202,16 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 - Brands are compared without case, punctuation, spaces and alphabet: `Махеевъ` equals `Maheev`. Double letters count as one, so `Слуцкий` equals `Слуцкi`. One name may contain the other.
 - A brand may also be found in the name of the product: some stores leave the field empty or put the factory there. Goods without a brand need two words in common, or one if they have only one; short words such as `Чай` must be in the name.
 - Sizes must be equal within 1%, multipacks included: `8х62.5 г` is 500 g. Percentages must be equal if both names have one.
-- An unknown size or percentage does not exclude a candidate: the agent sees the name and decides.
+- An unknown size or percentage does not exclude a candidate: the agent sees the name and decides. Nor does another number of pieces.
+- Pieces (`10 шт`, `8 рулонов`) are counted only when the name has no weight or volume. The kilograms of nappies, `9-14 кг`, are not a weight. One piece, `8-10 шт`, `10+2 шт`, `3 упаковки по 10 шт` and `1 000 шт` say nothing certain.
 - Nutrition is not used: it is often missing, and different flavours have the same values.
 
 **Remembered pairs**
 
 - When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
-- A pair is not saved if the sizes or percentages are known and differ, or if only one of the products is sold by weight. Packs of weighed goods need not be equal.
+- A pair is not saved if the sizes, numbers of pieces or percentages are known and differ, or if only one of the products is sold by weight. Packs of weighed goods need not be equal.
 - Pairs that share a product are joined. A joined product counts only if its size and percentage do not contradict the picked one.
-- A later `exact` pick replaces the old one. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
+- A later `exact` pick replaces the old one. If an item has one product of a pair as `exact` and the other as `similar` or `substitute`, the pair is forgotten with everything joined to it, already in that call. A remembered product of another brand says so in `differs`. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
 
 **Approved substitutes**
 
@@ -270,7 +271,7 @@ It is offered only when the server is started with `--shelf-prices`. It compares
 - Each product to add is looked up first. What cannot be ordered is not sent. More than the store allows is cut to its limit and reported as `adjusted`. A quantity below the minimum or between two steps is refused.
 - What the cart already holds is not sent again, so repeating a call is cheap and safe.
 - Additions are written before removals. If any wanted product is then missing, out of stock or refused, removals are skipped, so a failed swap does not lose the old product. An amount cut to the store's limit is good enough. With `restore`, so are goods that were in the cart before the call and ran out: they stay there and are reported, but the addition can still be undone.
-- `done` lists what the cart holds as asked, `removed` the ids and known names of what is gone. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
+- `done` lists what the cart holds as asked, with the quantity before the call in `was` if there was another one, `removed` the ids and known names of what is gone, `notInCart` what was to be removed and was not there. `problems` lists the rest with `requested`, `quantity`, `status` and `reason`. Everything `not_attempted` for one reason shares one line.
 - The description tells the agent to ask first when the cart has goods that the user did not speak of.
 - `replace` also removes everything that is not in `items`, in the same order: first the new goods, then the removals.
 - After writing, the server reads the cart again, even if the call was cancelled, and compares the whole cart. A line the agent did not ask about that changed or vanished is reported in `otherChanges`.
@@ -288,7 +289,7 @@ It is offered only when the server is started with `--shelf-prices`. It compares
 **Earlier carts**
 
 - A cart is kept in `~/.beldostavki-mcp/carts-<store>.json` just before the first write of a call, and again after the last one, because the browser copy of Green may replace what the call has filled. The last twenty are kept for each store. A call adds one or two, since the cart before it is usually the one after the last call, so at least ten changes can be undone. A call that writes nothing adds none.
-- `undo` is the id of the cart before the call, and `get_cart` with `earlier` lists all of them. `restore` sets the cart to one of them. Everything that was added since is removed, and named.
+- `undo` is the id of the cart before the call, and `get_cart` with `earlier` lists all of them. When a call is repeated because something was not attempted, only the `undo` of the first one is the cart before the whole change, and the description says to keep it. `restore` sets the cart to one of them. Everything that was added since is removed, and named.
 - Lines that were out of stock or had no known quantity cannot be put back: they are not removed, and `notRestored` names those that are gone. Problems of a restore are named as in the kept cart, because the store may no longer know the product.
 - An earlier cart is looked up under the lock and only for the login it was kept with, of which the file holds a short hash. So after a new login, even to the same account, they are usually out of reach.
 - The cart being restored is not pushed out by the new ones. If the cart before the change cannot be kept, the change goes on and the answer has no `undo`; if the one after it cannot, the answer is the same.

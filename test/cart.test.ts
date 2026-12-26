@@ -107,7 +107,7 @@ test("amounts are final, other lines stay, and the answer holds no full cart", a
   assert.deepEqual([...fake.cart], [["eggs", 2], ["milk", 3], ["bananas", 2]]);
   assert.deepEqual(r, {
     store: "green",
-    done: [{ id: "milk", name: "Product milk", quantity: 3, sum: 6 }, { id: "bananas", name: "Product bananas", quantity: 2, sum: 4 }, { id: "bread", name: "Product bread", quantity: 0 }],
+    done: [{ id: "milk", name: "Product milk", quantity: 3, was: 9, sum: 6 }, { id: "bananas", name: "Product bananas", quantity: 2, sum: 4 }, { id: "bread", name: "Product bread", quantity: 0, was: 1 }],
     otherItems: 1, goodsTotal: 14, delivery: { price: 5 }, deliveryPrice: 5, withDelivery: 19, cartUrl: "https://example.by/cart", checkout: "Sign in.",
   });
   // The delivery terms are asked for once, at the end.
@@ -117,7 +117,9 @@ test("amounts are final, other lines stay, and the answer holds no full cart", a
 test("a repeated call writes nothing", async () => {
   const fake = fakeStore({ cart: { milk: 3 } });
   const r = await update(fake, { milk: 3, eggs: 0 });
-  assert.deepEqual([r.done.length, r.problems, fake.log], [2, undefined, ["read before a change"]]);
+  assert.deepEqual([r.problems, fake.log], [undefined, ["read before a change"]]);
+  // What was never there is not a removal.
+  assert.deepEqual(r.done.map((d: any) => [d.id, d.was]), [["milk", undefined], ["eggs", 0]]);
 });
 
 test("what cannot be ordered is not sent, and says why", async () => {

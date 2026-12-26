@@ -1,4 +1,6 @@
 export interface Size { amount: number; unit: "g" | "ml" }
+/** What a pack holds: by weight or volume, or else in pieces. */
+export interface Content { amount: number; unit: Size["unit"] | "pc" }
 
 const NUMBER = String.raw`(\d+(?:[.,]\d+)?)`;
 // JavaScript's \b does not know Cyrillic letters.
@@ -38,6 +40,24 @@ export function parseSize(text: string | undefined): Size | undefined {
   take(String.raw`${NUMBER}\s*${UNIT}`, (m) => toSize("1", m[1]!, m[2]!));
   const [first] = found;
   return first?.amount && found.every((s) => s.unit === first.unit && s.amount === first.amount) ? first : undefined;
+}
+
+const PIECES = String.raw`(?:шт(?:ук[аи]?)?|рул(?:он[а-яё]*)?|капс(?:ул[а-яё]*)?|пак(?:ет[а-яё]*)?)(?![а-яёa-z])`;
+/** "3х100 шт", but neither the end of "8-10 шт" nor of "10+2 шт". */
+const COUNTED = new RegExp(String.raw`(?<!\d|\d[.,/]|\d\s*[-+]\s*)(?:(\d+)${TIMES})?(\d+)\s*${PIECES}(?:\.?${TIMES}(\d+))?`, "g");
+/** "3 упаковки по 10 шт": how many there are in all is not certain. */
+const PACKS = new RegExp(String.raw`\d\s*(?:уп|пач)|(?<![а-яё])по\s*\d+\s*${PIECES}`);
+const HAS_SIZE = new RegExp(`${NUMBER}\\s*${UNIT}`);
+const MANY = new RegExp(String.raw`\d\s+\d{3}\s*${PIECES}`);
+
+/** Pieces in a pack, if the name has no weight or volume: "10 шт", "8 рулонов". A single piece says nothing about its size. */
+export function parseCount(text: string | undefined): number | undefined {
+  // No pack weighs "9-14 кг": that is for whom the nappies are.
+  const rest = start(text).replace(RANGE, (range, min, _max, unit) => (unit === "кг" && number(min) >= 2 ? " " : range));
+  if ([HAS_SIZE, MANY, PACKS].some((unclear) => unclear.test(rest))) return undefined;
+  const found = new Set([...rest.matchAll(COUNTED)].map(([, times = "1", count, again = "1"]) => Number(times) * Number(count) * Number(again)));
+  const [first = 0] = found;
+  return found.size === 1 && first > 1 ? first : undefined;
 }
 
 /** Fat or another percentage in a name. */

@@ -92,3 +92,9 @@ test("goods by weight are offered for a piece only when the brand matches, after
   assert.ok(!isCandidate(product("Сулугуни, 200 г"), weighed));
   assert.deepEqual(closest(wanted, [weighed, piece]), [piece, weighed]);
 });
+
+test("another number of pieces is not the same product, but is offered", () => {
+  const eggs = (count: string) => product(`Яйца куриные ${count}`);
+  assert.deepEqual([mayBeSame(eggs("10 шт"), eggs("20 шт")), mayBeSame(eggs("10 шт"), eggs("10 шт")), mayBeSame(eggs("10 шт"), eggs("")), mayBeSame(eggs("10 шт"), eggs("600 г"))], [false, true, true, true]);
+  assert.ok(isCandidate(eggs("10 шт"), eggs("20 шт")));
+});

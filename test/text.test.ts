@@ -32,15 +32,16 @@ test("a changed cart names what is in it, and only the ids of the rest", () => {
   const late = { status: "not_attempted", requested: 1, quantity: 0, reason: "Out of time." };
   assert.equal(updateText({
     store: "gippo",
-    done: [{ id: "a", name: "Соль", quantity: 1, sum: 1.2 }, { id: "b", name: "Мыло", quantity: 0 }],
+    done: [{ id: "a", name: "Соль", quantity: 1, was: 3, sum: 1.2 }, { id: "b", name: "Мыло", quantity: 0, was: 2 }, { id: "x", quantity: 0, was: 0 }],
     problems: [{ id: "c", status: "failed", reason: "out of stock" }, { id: "d", name: "Сыр", ...late }, { id: "e", name: "Чай", ...late }],
     otherItems: undefined,
     goodsTotal: 1.2,
   } as Parameters<typeof updateText>[0]), `store: gippo
 done:
-id|name|quantity|sum
-a|Соль|1|1.2
+id|name|quantity|was|sum
+a|Соль|1|3|1.2
 removed: b Мыло
+notInCart: x
 problems:
 id|status|reason
 c|failed|out of stock

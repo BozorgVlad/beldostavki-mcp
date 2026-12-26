@@ -55,7 +55,8 @@ export function updateText({ done, problems = [], ...rest }: { done: Done[]; pro
   return asText({
     store,
     done: orNothing(done.filter((d) => d.quantity)),
-    removed: orNothing(done.filter((d) => !d.quantity).map(named)),
+    removed: orNothing(done.filter((d) => !d.quantity && d.was !== 0).map(named)),
+    notInCart: orNothing(done.filter((d) => !d.quantity && d.was === 0).map(named)),
     problems: orNothing(problems.filter((p) => p.status !== "not_attempted")),
     not_attempted: orNothing(reasons.map((reason) => ({ reason, ids: waiting.filter((p) => p.reason === reason).map((p) => (p.requested ? p.id : named(p))).join(waiting.some((p) => !p.requested) ? ", " : " ") }))),
     ...totals,

@@ -47,8 +47,9 @@ function fakeStore({ goods = [], found = [], delivery = null, codes, byBarcode, 
 
 function fakeMemory(known: Same[] = []) {
   const added: Same[] = [];
-  const memory: Memory = { read: () => known, add: (found) => void added.push(...found) };
-  return { memory, added };
+  const wrong: Same[] = [];
+  const memory: Memory = { read: () => known, change: (found, apart) => (added.push(...found), void wrong.push(...apart)) };
+  return { memory, added, wrong };
 }
 
 function fakePreferences(substitutes: Saved["substitutes"] = []) {
@@ -77,7 +78,7 @@ test("each store gets its lines, totals and delivery terms", async () => {
   assert.equal(stores.green.delivery, null);
   assert.deepEqual(stores.green.unavailable, [{ item: "сыр", id: "404", reason: "no such product" }]);
   assert.deepEqual(compared, [{ stores: "gippo, green", goods: "with substitutes", items: 1, gippo: 4, green: 3, amountsUnknown: "молоко" }]);
-  assert.deepEqual([split.goodsTotal, split.deliveries, split.missing, split.deliveryUnknown], [3, 1, ["сыр"], ["green"]]);
+  assert.deepEqual([split.goodsTotal, split.deliveries, split.missing, split.deliveryUnknown], [4, 1, ["сыр"], undefined]);
 });
 
 test("a failed store is named and does not spoil the comparison of the others", async () => {
@@ -101,6 +102,11 @@ test("a price that could not be read is neither zero nor out of stock", async ()
 test("delivery terms that need a login are unknown, the prices stay", async () => {
   const { stores } = await compare({ gippo: fakeStore({ goods: [product("a", 2)], fail: { delivery: new LoginRequired("gippo") } }) }, [item("молоко", pick("gippo", "a"))]);
   assert.deepEqual([stores.gippo.status, stores.gippo.goodsTotal, stores.gippo.delivery], ["ok", 2, null]);
+  assert.match(stores.gippo.deliveryUnknown, /needs a login/);
+  // The store answered, but gave no terms.
+  const reason = async (delivery: object | null) => (await compare({ gippo: fakeStore({ goods: [product("a", 2)], delivery }) }, [item("молоко", pick("gippo", "a"))])).stores.gippo.deliveryUnknown;
+  assert.match(await reason(null), /no delivery terms/);
+  assert.equal(await reason({ price: 5 }), undefined);
 });
 
 test("a remembered pair is priced like a pick and shows its name", async () => {
@@ -312,7 +318,7 @@ test("a substitute says how it differs from the product of the list", async () =
   assert.deepEqual(compared, [{ stores: "gippo, green", goods: "with substitutes", items: 1, gippo: 5, green: 5 }]);
 });
 
-test("eggs of an unknown size keep the approved number of packs, and are marked in the sums", async () => {
+test("an approved number of packs of eggs is kept, and the sums count the eggs", async () => {
   const gippo = fakeStore({ goods: [product("a", 12, { name: "Яйца 30 шт" })] });
   const green = fakeStore({ goods: [product("1", 4.5, { name: "Яйца 10 шт" })] });
   const { preferences } = fakePreferences();
@@ -320,7 +326,7 @@ test("eggs of an unknown size keep the approved number of packs, and are marked 
   await compare({ gippo, green }, items(1, pick("green", "1", "substitute", 3)), undefined, { preferences });
   const { stores, compared } = await compare({ gippo, green }, items(2), undefined, { preferences });
   assert.deepEqual([stores.green.lines[0].quantity, stores.green.lines[0].sum], [6, 27]);
-  assert.deepEqual(compared, [{ stores: "gippo, green", goods: "with substitutes", items: 1, gippo: 24, green: 27, amountsUnknown: "яйца" }]);
+  assert.deepEqual(compared, [{ stores: "gippo, green", goods: "with substitutes", items: 1, gippo: 24, green: 27 }]);
 });
 
 test("a known product that is out of stock is told once, and something else is looked for", async () => {
@@ -384,4 +390,19 @@ test("a substitute picked in one store does not hide the one approved in another
   const answer = await compare(stores, [item("сыр", pick("edostavka", "x"), pick("gippo", "y", "substitute"))], undefined, { preferences });
   assert.deepEqual(answer.stores.green.lines.map((l: any) => [l.id, l.source]), [["z", "approved"]]);
   assert.equal(answer.split.goodsTotal, 5);
+});
+
+test("a wrong pair is forgotten when its product is picked as something else, in the same call too", async () => {
+  const yoghurt = (id: string, brand: string) => product(id, 3, { name: `Йогурт ${brand}`, brand });
+  const stores = { gippo: fakeStore({ goods: [yoghurt("a", "Савушкин")] }), green: fakeStore({ goods: [yoghurt("1", "Беллакт")] }), edostavka: fakeStore({ goods: [yoghurt("7", "Беллакт")] }) };
+  const known = [{ gippo: "a", green: "1", edostavka: "7" }];
+  const before = await compare(stores, [item("йогурт", pick("gippo", "a"))], fakeMemory(known).memory);
+  assert.deepEqual([before.stores.green.lines[0].source, before.stores.green.lines[0].differs], ["remembered", "brand Беллакт, wanted Савушкин"]);
+  const { memory, wrong } = fakeMemory(known);
+  const after = await compare(stores, [item("йогурт", pick("gippo", "a"), pick("green", "1", "substitute"))], memory);
+  assert.deepEqual([wrong, after.stores.edostavka.lines], [[{ gippo: "a", green: "1" }], []]);
+  // Two that are not exact say nothing about each other.
+  const vague = fakeMemory(known);
+  await compare(stores, [item("йогурт", pick("gippo", "a", "similar"), pick("green", "1", "similar"))], vague.memory);
+  assert.deepEqual(vague.wrong, []);
 });

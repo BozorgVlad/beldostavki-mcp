@@ -1,4 +1,4 @@
-import { parsePercent, parseSize, type Size } from "./size.js";
+import { type Content, parseCount, parsePercent, parseSize, type Size } from "./size.js";
 import type { Product } from "./stores/types.js";
 
 const LATIN: Record<string, string> = {
@@ -16,14 +16,24 @@ function sameBrand(a: string, b: string): boolean {
 
 const sameSize = (a: Size, b: Size) => a.unit === b.unit && Math.abs(a.amount - b.amount) <= 0.01 * Math.max(a.amount, b.amount);
 
-/** Net size of one piece. */
-export const sizeOf = (p: Product): Size | undefined => parseSize(p.size) ?? parseSize(p.name);
+const sizeOf = (p: Product): Size | undefined => parseSize(p.size) ?? parseSize(p.name);
+const countOf = (p: Product): number | undefined => parseCount(p.name) ?? parseCount(p.size);
+/** Of one pack: the net size, or else the number of pieces. */
+export function contentOf(p: Product): Content | undefined {
+  const [size, count] = [sizeOf(p), countOf(p)];
+  return size ?? (count ? { amount: count, unit: "pc" } : undefined);
+}
 
-/** False only when a known size or percentage differs. Packs of weighed goods have no size to compare. */
-export function mayBeSame(a: Product, b: Product): boolean {
+function isAlike(a: Product, b: Product): boolean {
   const [sizeA, sizeB] = a.byWeight || b.byWeight ? [] : [sizeOf(a), sizeOf(b)];
   const [percentA, percentB] = [parsePercent(a.name), parsePercent(b.name)];
   return (!sizeA || !sizeB || sameSize(sizeA, sizeB)) && (percentA === undefined || percentB === undefined || percentA === percentB);
+}
+
+/** False only when a known size, number of pieces or percentage differs. Packs of weighed goods have no size to compare. */
+export function mayBeSame(a: Product, b: Product): boolean {
+  const [countA, countB] = a.byWeight || b.byWeight ? [] : [countOf(a), countOf(b)];
+  return isAlike(a, b) && (!countA || !countB || countA === countB);
 }
 
 /** Some stores have the brand only in the name, or file the goods under the factory. */
@@ -38,9 +48,9 @@ function sharedWords(a: Product, b: Product): number {
   return [...stems(b)].filter((w) => words.has(w)).length;
 }
 
-/** Good enough to show to the agent, not to decide: another flavour of the same brand passes too. */
+/** Good enough to show to the agent, not to decide: another flavour of the same brand or number of pieces passes too. */
 export function isCandidate(wanted: Product, p: Product): boolean {
-  if (!p.available || !mayBeSame(wanted, p)) return false;
+  if (!p.available || !isAlike(wanted, p)) return false;
   // Weighed goods seldom have a brand, and another store may sell them in bags. "Лук" and "Лук репчатый" share the main word.
   if (wanted.byWeight) return p.name.split(/[^\p{L}]+/u).some((word) => plain(word) !== "" && plain(word).startsWith(plain(wordsOf(wanted)[0]!).slice(0, 5)));
   // Goods without a brand have only their words, some just one: "Сметана", or a short one: "Чай".

@@ -2,7 +2,7 @@ import { type Choice, compared, feeFor, lineView, type Match, MATCHES, type Much
 import { type Failure, failure, NotAttempted, ShopError, Unreachable } from "./errors.js";
 import { closest, isCandidate, mayBeSame, queryFor } from "./match.js";
 import { createPreferences, type Preferences, type Substitute } from "./preferences.js";
-import { createMemory, type Memory, type Same } from "./remembered.js";
+import { apart, createMemory, type Memory, type Same } from "./remembered.js";
 import { checkId, errorsOf, orNothing } from "./stores/shared.js";
 import type { Delivery, Outcome, Product, Store, StoreName } from "./stores/types.js";
 import { searchView } from "./stores/view.js";
@@ -28,6 +28,8 @@ interface Side {
   shop: Store;
   note?: string;
   delivery: Delivery | null;
+  /** Why there are no terms. */
+  deliveryUnknown?: string;
   /** The store blocked us or went silent: it gets no more requests in this call. */
   stopped?: Unreachable;
   lines: Choice[];
@@ -99,6 +101,7 @@ async function priced(store: StoreName, shop: Store, items: Item[], known: Map<S
   });
   const [delivery] = await ask(side, 1, async () => [{ value: await shop.delivery(signal) }]);
   if (delivery && "value" in delivery) side.delivery = delivery.value;
+  if (!side.delivery) side.deliveryUnknown = delivery && "error" in delivery ? delivery.error.message : "The store gave no delivery terms: there may be no address, or pickup is chosen.";
   return side;
 }
 
@@ -223,6 +226,10 @@ function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
   });
 }
 
+/** Pairs of a product with something that the agent now calls another one. */
+const denied = (items: Item[]): Same[] =>
+  items.flatMap(({ picks }) => picks.filter((p) => p.match === "exact").flatMap((a) => picks.filter((p) => p.match !== "exact").map((b): Same => ({ [a.store]: a.id, [b.store]: b.id }))));
+
 const canApprove = (p: StorePick, known: Map<StorePick, Product>) => p.match !== "exact" && known.has(p);
 /** Keeps or forgets the substitutes of the items where the user has decided. */
 function decided(items: Item[], known: Map<StorePick, Product>, saved: Substitute[]): Substitute[] {
@@ -276,9 +283,10 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
   );
   const sides = answers.flatMap(([, side]) => ("lines" in side ? [side] : []));
   // What the user decides in this call already counts in it.
-  const remembered = { same: memory.read(), substitutes: decided(items, known, preferences.read().substitutes) };
+  const wrong = denied(items);
+  const remembered = { same: apart(memory.read(), wrong), substitutes: decided(items, known, preferences.read().substitutes) };
   await Promise.all(sides.map((side) => complete(side, sides, items, known, remembered, signal, find)));
-  memory.add(confirmed(items, known));
+  memory.change(confirmed(items, known), wrong);
   let notSaved = notKept(items, known);
   if (items.some((i) => i.approved !== undefined)) {
     try {
@@ -306,6 +314,7 @@ export async function compareBasket(shops: Map<StoreName, Store>, items: Item[],
               // Zero would look like a price.
               ...(side.lines.length ? pay(side) : {}),
               delivery: side.delivery,
+              deliveryUnknown: side.deliveryUnknown,
               lines: side.lines.map((c) => lineView(c, wanted.get(c.item))),
               notPicked: orNothing(side.notPicked),
               unavailable: orNothing(side.unavailable),

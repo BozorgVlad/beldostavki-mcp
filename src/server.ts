@@ -144,11 +144,11 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
       {
         title: "Compare a shopping list",
         description:
-          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough: the server looks for it in the others. " +
-          "source means found and counted: check its name. candidates are not counted: add the right one for each item as a pick, in a like amount, and call again with find false. " +
-          "match is exact only when brand, variety and size all agree; exact picks are remembered. " +
+          "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough: the server looks in the others. " +
+          "source means found and counted: check its name. candidates are not counted: add the right one as a pick, in a like amount, and call again with find false. " +
+          "match is exact only when brand, variety and size all agree; exact picks are remembered; pick a wrong pair as substitute to forget it. " +
           "compared sums the items that stores share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may differ in amount), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
-          "withDelivery is what the user pays, without bags. belowMinOrder is what the usual delivery still needs. split is the cheapest way found to buy all with delivery, without card prices. It takes a substitute only if approved or nothing else is sold; substitutes lists what is not exact. singleStore is one store alone, and what it lacks or has onlySubstitute for, which the user has not approved. " +
+          "withDelivery is what the user pays, without bags. deliveryUnknown says why its price is missing: tell the user. belowMinOrder is what the usual delivery still needs. split is the cheapest way found to buy all with delivery, without card prices. It takes what is not exact only if approved or nothing else is sold, and avoids stores with deliveryUnknown. singleStore is one store alone; onlySubstitute there is not approved. " +
           "nothingSimilar only means no such brand and size: search that store before you say it has none. " +
           "For not_attempted repeat the same call, unless stopped is given. approx sums change after weighing.",
         inputSchema: z.object({
@@ -229,13 +229,13 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     {
       title: "Change a cart",
       description:
-        "Sets the final quantity of products in the cart of one store: 0 removes, everything else stays. Only when the user wants that, with all products in one call. " +
-        "First show the user replacements they have not agreed to, with the total. " +
+        "Sets final quantities in the cart of one store: to add 1 to 2 give 3, 0 removes, everything else stays. Only when the user wants that, all products in one call. " +
+        "First show replacements the user has not agreed to, with the total. " +
         "If the cart has goods the user did not speak of, ask first whether to keep them; replace removes them. " +
-        "done and removed are what the store really did. Tell the user about problems, otherChanges, unavailable and checkout. adjusted means the store took another quantity. " +
-        "For goods out of stock search the same store and offer two or three replacements, never choosing silently. " +
-        "For not_attempted repeat the same call, unless its reason says otherwise: it writes only what is missing. For unknown call get_cart first. " +
-        "goodsTotal and withDelivery include otherItems, the goods not in this call, but no bags. undo is the cart before this call: as restore it brings that back and removes what was added since.",
+        "done and removed are what the store did, was is the old quantity. Tell the user about problems, otherChanges, unavailable and checkout. " +
+        "For goods out of stock offer two or three replacements from the same store, never choosing silently. " +
+        "For not_attempted repeat the same call, unless its reason says otherwise, and keep the first undo. For unknown call get_cart first. " +
+        "goodsTotal and withDelivery include otherItems, goods not in this call, but no bags. undo is the cart before this call: restore brings it back without what was added since.",
       inputSchema: z.object({
         store,
         items: z

@@ -9,7 +9,7 @@ In the first real comparison many goods had no exact match in another store. The
 ## Decision
 
 - The server never replaces a product by itself. It marks each substitute and says how it differs in amount, percentage or brand.
-- The split takes a substitute on its price only if the user has approved it. Without approval it is used only where nothing else is sold.
+- The split takes a substitute on its price only if the user has approved it. Without approval it is used only where nothing else is sold. Since 2026-12-26 that holds for `similar` too: the agent chooses the word, and could pass by the approval with it.
 - With `approved` on an item, the choice is kept in `preferences.json` for that product and store, in one direction only.
 - `shopping_rules` keeps lasting wishes in the user's own words, such as "only roasted cashews". Searches, comparisons and past orders start with them.
 

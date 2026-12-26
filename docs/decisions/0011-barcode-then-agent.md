@@ -26,6 +26,6 @@ Candidates are never counted in a sum. The agent picks one by name. Goods picked
 
 ## Consequences
 
-- A wrong `exact` pick is remembered. A later one replaces it, pairs whose known size or percentage differ are not saved, and the name of a found product is always shown.
+- A wrong `exact` pick is remembered. A later one replaces it, and picking the same product as `similar` or `substitute` forgets the pair and all that was joined to it, since nobody knows which part was right. Pairs whose known size, number of pieces or percentage differ are not saved, and the name of a found product is always shown.
 - Store codes for weighed goods are not barcodes and are ignored.
 - "Nothing similar" only means that nothing passed the rules. The agent has to search before it says that a store lacks something.

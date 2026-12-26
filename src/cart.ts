@@ -17,7 +17,7 @@ const BAGS = "The store counts the bags itself.";
 
 /** The final amount in pieces or packs; 0 removes the product. */
 export interface Change { id: string; quantity: number }
-export interface Done { id: string; name?: string; quantity: number; sum?: number; approx?: boolean; amount?: string }
+export interface Done { id: string; name?: string; quantity: number; /** Before the call, if it was another one. Zero only for what was to be removed and was not there. */ was?: number; sum?: number; approx?: boolean; amount?: string }
 export interface Problem extends Omit<Failure, "status"> { status: Status | "adjusted"; id: string; name?: string; requested: number; quantity?: number }
 interface Options {
   lock?: typeof withLock;
@@ -158,7 +158,7 @@ export async function updateCart(name: StoreName, shop: Store, given: Change[], 
       const title = old?.items.find((i) => i.id === id)?.name ?? (line ?? asideOf(after, id) ?? anyLineOf(before, id) ?? bag)?.name ?? names.get(id);
       // A line whose quantity the store does not say is still a line.
       if (quantity ? isThere(after, { id, quantity }) : !line && !asideOf(after, id) && !bag) {
-        done.push({ id, name: title, quantity, sum: line?.sum, approx: line?.approx, amount: line?.amount });
+        done.push({ id, name: title, quantity, was: quantity && (!had || had === quantity) ? undefined : had, sum: line?.sum, approx: line?.approx, amount: line?.amount });
         continue;
       }
       // Gippo adds one piece and then sets the amount: the time may end between the two.

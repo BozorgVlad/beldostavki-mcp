@@ -33,6 +33,6 @@ It was tried live as a guest on 2026-12-26. Of 20 usual goods of Edostavka 14 to
 - Fresh goods sold by weight are not on Infoprice, so a part of most carts stays uncompared.
 - Requests go one by one, at most two a second, and answers are kept in memory for six hours. Fourteen goods of Gippo took 25 seconds, and 1 second when asked again. A long list may need a second call, which goes on where the first one stopped.
 - Infoprice gets the names or barcodes of the goods. It gets no login, address or quantity.
-- The number of pieces in a pack, as of toilet paper, is not compared. The agent has to read the names.
+- The number of pieces in a pack, as of toilet paper, is compared only for goods found by barcode. Among the candidates the agent has to read the names.
 - A picked pair is not remembered, so the agent picks again next time.
 - The bundle for Claude Desktop starts without the flag, so the tool is not available there.

@@ -8,7 +8,8 @@ export type Same = Partial<Record<StoreName, string>>;
 
 export interface Memory {
   read(): Same[];
-  add(found: Same[]): void;
+  /** Adds pairs, and forgets the groups that hold a wrong one. */
+  change(found: Same[], wrong: Same[]): void;
 }
 
 const touches = (a: Same, b: Same) => STORES.some((s) => a[s] !== undefined && a[s] === b[s]);
@@ -25,6 +26,9 @@ export const merge = (known: Same[], found: Same[]) =>
     return [...all.filter((x) => !old.includes(x)), { ...Object.fromEntries(agreed), ...one }];
   }, known);
 
+/** Without the groups that hold a wrong pair. What else was joined to it is no more certain. */
+export const apart = (known: Same[], wrong: Same[]) => known.filter((group) => !wrong.some((pair) => STORES.every((s) => pair[s] === undefined || pair[s] === group[s])));
+
 /** Pairs that the agent marked as exact. Only store names and product ids. */
 export function createMemory(file = join(homedir(), ".beldostavki-mcp", "matches.json")): Memory {
   const load = (): Same[] => {
@@ -33,10 +37,10 @@ export function createMemory(file = join(homedir(), ".beldostavki-mcp", "matches
   };
   return {
     read: () => orElse("Could not read the pairs", [], load),
-    add(found) {
-      if (!found.length) return;
+    change(found, wrong) {
+      if (!found.length && !wrong.length) return;
       // ponytail: two processes saving at the same moment lose one of the pairs; use the lock if that matters.
-      orElse("Could not save the pairs", undefined, () => replaceFile(file, JSON.stringify(merge(load(), found))));
+      orElse("Could not save the pairs", undefined, () => replaceFile(file, JSON.stringify(merge(apart(load(), wrong), found))));
     },
   };
 }
