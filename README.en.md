@@ -243,7 +243,7 @@ Not checked on the live sites:
 - bringing an earlier cart back in Edostavka and Green;
 - switching the address.
 
-Installing the `.mcpb` in a real Claude Desktop and running on macOS and Linux were not checked either. All of this is covered only by tests against fake sites, or not at all. Details and dates are in the [design](docs/design.md#checks-on-the-live-sites).
+Installing the `.mcpb` in a real Claude Desktop and running on Linux were not checked either. On macOS only the search without a login was tried on the live sites. All of this is covered only by tests against fake sites, or not at all. Details and dates are in the [design](docs/design.md#checks-on-the-live-sites).
 
 ## Development
 

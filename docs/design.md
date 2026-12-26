@@ -422,7 +422,7 @@ What was found on the live sites or in their own code, beyond the units, deliver
 - switching the address;
 - amounts above the limit;
 - the bundle for Claude Desktop in the real app;
-- macOS and Linux.
+- Linux, and on macOS anything but a guest search, which worked in all three stores on 2026-12-26.
 
 Real carts are changed in such checks only with the consent of their owner.
 
