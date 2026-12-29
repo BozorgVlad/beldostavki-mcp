@@ -126,6 +126,11 @@ export interface Store {
   /** For each list of codes, the product that has one of them, if the store sells it. Edostavka knows no codes. */
   byBarcode?(codes: string[][], signal?: AbortSignal): Promise<Outcome<Product | undefined>[]>;
   /**
+   * The same store for the reads of one comparison: the account and the address are read once. Only Green has it.
+   * Never for a cart or a write, which need the account as it is now.
+   */
+  forOneComparison?(): Store;
+  /**
    * Asking for the delivery terms may cost one more request.
    * `beforeChange` makes sure that this is the user's own cart, and fails when the store does not say.
    */

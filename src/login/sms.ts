@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Blocked, ShopError } from "../errors.js";
+import { Blocked, NameNotFound, ShopError, unreachable } from "../errors.js";
 import { saveLogin } from "../lock.js";
 import { Edostavka } from "../stores/edostavka.js";
 import { EdostavkaApi } from "../stores/edostavka-api.js";
@@ -31,6 +31,8 @@ export function sessionFrom(setCookies: string[]): string {
 class PageError extends ShopError {}
 
 const NO_ANSWER = "Магазин не отвечает. Попробуй ещё раз через минуту.";
+const NO_NAME = "Компьютер не нашёл адрес магазина. Проверь интернет, VPN или DNS и попробуй ещё раз через минуту.";
+const noAnswer = (e: ShopError) => new PageError(e instanceof NameNotFound ? NO_NAME : NO_ANSWER);
 
 async function auth(site: Site, path: string, body: object): Promise<{ data: any; cookies: string[] }> {
   let res: Response;
@@ -45,10 +47,12 @@ async function auth(site: Site, path: string, body: object): Promise<{ data: any
       signal: AbortSignal.timeout(REQUEST_MS),
     });
     text = await textOf(res);
-  } catch {
-    throw new PageError(NO_ANSWER);
+  } catch (e) {
+    throw noAnswer(unreachable(site.store, e));
   }
-  if (text.trimStart().startsWith("<")) throw new PageError("Сайт показывает проверку вместо ответа. Попробуй позже.");
+  if (text.trimStart().startsWith("<")) {
+    throw new PageError(res.status >= 500 ? NO_ANSWER : "Сайт показывает проверку вместо ответа. Попробуй позже.");
+  }
   let data: any;
   try {
     data = JSON.parse(text);
@@ -118,10 +122,11 @@ export const SMS_SITES: Record<"gippo" | "green", SmsSite> = {
   },
 };
 
-function edostavkaPageError({ siteMessage, http }: ShopError): PageError {
+function edostavkaPageError(e: ShopError): PageError {
+  const { siteMessage, http } = e;
   if (siteMessage) return new PageError(`Сообщение сайта: ${siteMessage}`, http);
   if (http) return new PageError(`Сайт не принял запрос: HTTP ${http}.`, http);
-  return new PageError(NO_ANSWER, http);
+  return noAnswer(e);
 }
 
 /** One login to Edostavka: it remembers the visitor's session between the number and the code. */
@@ -180,6 +185,7 @@ function openInBrowser(url: string) {
 function textForPage(e: unknown, site: SmsSite): string {
   if (e instanceof PageError) return e.message;
   if (e instanceof Blocked && e.until) return `${site.title} сейчас не принимает запросы от ассистента. Попробуй снова через час.`;
+  if (e instanceof NameNotFound) return "Код принят, но проверить вход не удалось: компьютер не нашёл адрес магазина. Проверь интернет, VPN или DNS и попробуй с новым кодом.";
   if (e instanceof ShopError) return "Код принят, но проверить вход не удалось. Попробуй позже с новым кодом.";
   return "Внутренняя ошибка, подробности в логе сервера.";
 }

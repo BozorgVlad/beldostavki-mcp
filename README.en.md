@@ -110,7 +110,7 @@ Carts, past orders, your rules and, if the agent asked for them, addresses reach
 
 ### Prices
 
-Prices and stock depend on the address. Without a login or an address they are those of the default store, and the agent will say so.
+Prices and stock depend on the address. Without a login or an address they are those of the default store: the agent will say so and offer to sign in or choose an address. You do not have to, search and comparison work anyway.
 
 Goods sold by weight are counted in packs: 3 bananas and 3 packs of bananas are not the same. Their sum is approximate, because the store weighs them when it packs the order.
 
@@ -155,7 +155,7 @@ To order, sign in on the site with the same phone number as here, or you will se
 
 ### Several programs at once
 
-Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. That works on Windows only. On other systems two copies can overwrite each other's changes in Green. Your own browser and phone are never locked out.
+Only one program changes the cart of a store at a time, even when Claude and another agent each run their own copy of the server. Tests with two processes check this on Windows, macOS and Linux. Your own browser and phone are never locked out.
 
 ### Files on your computer
 
@@ -167,6 +167,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 | `preferences.json` | your rules and approved substitutes, shared by all agents on this computer |
 | `carts-<store>.json` | the last carts |
 | `gippo-ids.txt` | the short ids that the agent gets instead of Gippo's long ones. Without the file the agent has to search again, and pairs with Gippo products are not recognised until it has |
+| `<store>.lock` | an empty file, on macOS only: keeps two programs from changing one cart at the same time |
 
 ## Limits
 
@@ -246,7 +247,7 @@ Not checked on the live sites:
 - bringing an earlier cart back in Edostavka and Green;
 - switching the address.
 
-Installing the `.mcpb` in a real Claude Desktop and running on macOS and Linux were not checked either. All of this is covered only by tests against fake sites, or not at all. Details and dates are in the [design](docs/design.md#checks-on-the-live-sites).
+Installing the `.mcpb` in a real Claude Desktop and running on Linux were not checked either. On macOS only the search without a login was tried on the live sites. All of this is covered only by tests against fake sites, or not at all. Details and dates are in the [design](docs/design.md#checks-on-the-live-sites).
 
 ## Development
 

@@ -11,12 +11,17 @@ process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "beldost
 after(() => rmSync(process.env.HOME!, { recursive: true, force: true }));
 // After that, because the places of the logins are fixed when their file is loaded.
 const { createServer } = await import("../src/server.js");
+const { SiteApi } = await import("../src/stores/site-api.js");
+const { EdostavkaApi } = await import("../src/stores/edostavka-api.js");
+const { Edostavka } = await import("../src/stores/edostavka.js");
+const { GIPPO, Gippo } = await import("../src/stores/gippo.js");
+const { GREEN, Green } = await import("../src/stores/green.js");
 /** The real one is shared with the server that the user may be running. */
 const lock = ((_store: unknown, work: () => unknown) => work()) as any;
 
 const product = { id: "1", name: "Молоко", price: 2, byWeight: false, available: true, barcodes: ["4810000000000"] };
 /** Calls one tool of a server whose stores answer from memory. */
-async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }, confirm?: () => boolean) {
+async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }, shops?: any, confirm?: () => boolean) {
   const asked: unknown[][] = [];
   const shop = {
     checkout: "Sign in.",
@@ -34,7 +39,7 @@ async function call(name: string, args: object, cart: Record<string, number> = {
   } as any;
   const attempt = { signIn: async (_: unknown, switching: boolean) => (asked.push(["signIn", switching]), "new") } as any;
   const [client, side] = InMemoryTransport.createLinkedPair();
-  await createServer([...STORES], { edostavka: shop, gippo: shop, green: shop }, { edostavka: attempt, gippo: attempt, green: attempt }, lock).connect(side);
+  await createServer([...STORES], shops ?? { edostavka: shop, gippo: shop, green: shop }, { edostavka: attempt, gippo: attempt, green: attempt }, lock).connect(side);
   const reply = (id: number) => new Promise<any>((resolve) => (client.onmessage = (m: any) => {
     if (m.method === "elicitation/create" && confirm) {
       void client.send({ jsonrpc: "2.0", id: m.id, result: { action: "accept", content: { remove: confirm() } } });
@@ -63,9 +68,54 @@ test("each tool passes its options on and shows its own view", async () => {
   assert.deepEqual(basket.asked, []);
 });
 
+/** The real stores on fake sites that nobody is signed in to. Each sells one product. */
+function guestShops() {
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+  const title = "Сметана 20%, 380 г";
+  const answers: Record<string, unknown> = {
+    "search/full": { listing: { products: [{ productId: 1, productName: title, price: { discountedPrice: 3 }, restInformation: { isAvailable: true } }] } },
+    "/api/guest/initial-data": { market_id: 73 },
+    "/api/guest/markets/73": { id: 73 },
+    "/api/guest/shop/products": { data: [{ id: "a", title, markets: [{ id: 73, proposal: { price: 3 } }] }] },
+    "/search": { products: [{ id: "1" }] },
+    "/api/v1/products": { items: [{ id: 1, title, storeProduct: { price: 300, isActive: true } }] },
+    "/api/v1/products/1": { id: 1, title },
+  };
+  const fetchFn = (async (url: string | URL) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/") return new Response("", { headers: { "set-cookie": "apiToken=guest; Path=/" } });
+    const answer = answers[searchParams.get("path") ?? pathname];
+    return answer ? json(answer) : json({}, 401);
+  }) as unknown as typeof fetch;
+  const nobody = () => undefined;
+  return {
+    edostavka: new Edostavka(new EdostavkaApi(nobody, fetchFn, { pause: { read: () => 0, save: () => {} }, intervalMs: 0 })),
+    gippo: new Gippo(new SiteApi(GIPPO, nobody, fetchFn), { short: (id: string) => id, full: (id: string) => id }),
+    green: new Green(new SiteApi(GREEN, nobody, fetchFn)),
+  };
+}
+
+test("a guest gets prices, and each store says once that they may differ at the user's address", async () => {
+  const items = ["сметана", "сметана 2"].map((name) => ({ name, picks: [{ store: "green", id: "1", quantity: 1, match: "exact" }] }));
+  const answers = [
+    await call("search_products", { queries: ["сметана", "сметана 20%"] }, {}, guestShops()),
+    await call("compare_basket", { items }, {}, guestShops()),
+  ];
+  assert.equal(answers[0]!.text.match(/Сметана 20%, 380 г\|3/g)!.length, 3);
+  assert.match(answers[1]!.text, /^goodsTotal: 6$/m);
+  for (const { text } of answers) {
+    const parts = text.split(/^# /m).filter((part) => /^(edostavka|gippo|green)\n/.test(part));
+    assert.equal(parts.length, 3, text);
+    for (const part of parts) {
+      assert.match(part, /^note: Not signed in.* may differ at the user's address.* offer to sign in or choose an address.* optional/m);
+      assert.equal(part.match(/user's address/g)!.length, 1);
+    }
+  }
+});
+
 test("a cart can be replaced and brought back in a later call", async () => {
   const cart = { 1: 2, 2: 5 };
-  const change = await call("update_cart", { store: "green", items: [{ id: "3", quantity: 1 }], replace: true }, cart, () => true);
+  const change = await call("update_cart", { store: "green", items: [{ id: "3", quantity: 1 }], replace: true }, cart, undefined, () => true);
   assert.deepEqual(cart, { 3: 1 });
   const undo = /^undo: (\w+)$/m.exec(change.text)![1]!;
   const { text } = await call("get_cart", { stores: ["green"], earlier: true }, cart);
@@ -74,7 +124,7 @@ test("a cart can be replaced and brought back in a later call", async () => {
   // Both ways to see a cart say what it costs and how to get to it.
   for (const shown of [text, change.text]) assert.match(shown, /^deliveryPrice: 5\ntoFreeDelivery: 20\nwithDelivery: 45\n(cartUrl: \n)?checkout: Sign in\.$/m);
   assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, {})).text, /checkout|withDelivery/);
-  const back = await call("update_cart", { store: "green", restore: undo }, cart, () => true);
+  const back = await call("update_cart", { store: "green", restore: undo }, cart, undefined, () => true);
   assert.deepEqual(cart, { 1: 2, 2: 5 });
   assert.match(back.text, /^removed: 3 Молоко$/m);
   // Of another store, together with items, and nothing at all.
@@ -109,7 +159,7 @@ test("without an interactive client a full clear needs confirmation", async () =
 test("declining or editing during confirmation prevents all writes", async () => {
   for (const accept of [false, true]) {
     const cart = { 1: 1 };
-    const result = await call("update_cart", { store: "green", replace: true, items: [{ id: "2", quantity: 1 }] }, cart, () => {
+    const result = await call("update_cart", { store: "green", replace: true, items: [{ id: "2", quantity: 1 }] }, cart, undefined, () => {
       if (accept) cart[1] = 3;
       return accept;
     });

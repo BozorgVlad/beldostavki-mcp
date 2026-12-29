@@ -2,7 +2,7 @@ import { ifSignedIn, LoginRequired, ShopError, SiteChanged } from "../errors.js"
 import { parseRange, parseSize, unitPrice } from "../size.js";
 import { EDOSTAVKA_SITE, EdostavkaApi } from "./edostavka-api.js";
 import {
-  CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, number, orNothing,
+  CHECKOUT, clean, day, each, eachOrder, eachQuery, found, known, list, MAY_DIFFER, number, orNothing,
   round2, round3, siteAmount, together, UNITS, wholePacks,
 } from "./shared.js";
 import type { Amount, Cart, CartLine, Delivery, Order, Product, SearchOptions, SearchResult, Sort, Store } from "./types.js";
@@ -191,7 +191,7 @@ export class Edostavka implements Store {
     const results = await eachQuery(queries, async (query) => {
       // Always send the sort: the site remembers the last one for the session.
       const body = { query, limit, pageNumber: page, sortId: SORTS[sort] };
-      const answer = await this.api.call<RawSearch | null>("POST", "search/full", { body, guest: true, cache: true, signal });
+      const answer = await this.api.call<RawSearch | null>("POST", "search/full", { body, guestAllowed: true, cache: true, signal });
       const products = list("edostavka", answer?.listing?.products, "listing.products").map(toProduct);
       return { total: answer?.listing?.productsAmount, correctedTo: clean(answer?.correction, 100), products };
     });
@@ -199,8 +199,9 @@ export class Edostavka implements Store {
   }
 
   /** Whose prices these are, when not those of the user's address. Asks the site once in a few minutes. */
-  async #note(signal?: AbortSignal): Promise<string | undefined> {
-    return this.api.asGuest ? GUEST : noteFor(await this.#knownState(signal, true));
+  async #note(signal?: AbortSignal, guest = this.api.asGuest): Promise<string | undefined> {
+    const note = guest || this.api.asGuest ? GUEST : noteFor(await this.#knownState(signal, true));
+    return note && `${note} ${MAY_DIFFER}`;
   }
 
   /** Undefined when the site did not say: the answer that needs it is already known. */
@@ -249,11 +250,11 @@ export class Edostavka implements Store {
       const cache = p ? undefined : (card: RawCard | undefined) => isAvailable(card?.product);
       return toProduct((await this.#card(id, signal, cache)).product);
     });
-    return { products, note: guest ? GUEST : await this.#note(signal) };
+    return { products, note: await this.#note(signal, guest) };
   }
 
   async #card(id: string, signal?: AbortSignal, cache?: (card: any) => boolean): Promise<{ product: RawProduct; review: RawCard["review"] }> {
-    const card = await found("edostavka", this.api.call<RawCard | null>("GET", `product/${id}`, { guest: true, cache, signal }));
+    const card = await found("edostavka", this.api.call<RawCard | null>("GET", `product/${id}`, { guestAllowed: true, cache, signal }));
     if (!card?.product) throw new SiteChanged("edostavka", "no product");
     return { product: card.product, review: card.review };
   }

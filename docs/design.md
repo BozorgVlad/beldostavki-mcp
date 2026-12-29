@@ -74,7 +74,7 @@ Carts, past orders, comparisons and changes of a cart are text too: `name: value
 
 The description asks for short queries, brand and variety. Of 27 products of a real order, such queries had the right one among the first five 26 times, long ones with size and type 22 times (2026-12-25).
 
-Search needs no login. Without a login or an address, prices come from the store's default location and the response carries a note.
+Search needs no login. Without a login or an address, prices come from the store's default location and the response carries a note. In `search_products` and `compare_basket` it says once per store that prices and stock may differ at the user's address, and asks the agent to offer a login or an address before it says what the store has or picks goods to compare. Neither is required. In the first use without this advice, 7 goods picked in Gippo as a guest were not available at the user's address.
 
 ### Sorting and ratings
 
@@ -161,6 +161,7 @@ The server reports numbers and never names a winner. The agent explains the resu
 
 For each store:
 
+- `note` when prices and stock are not those of the user's address, as in the [search](#search), also if the login is refused only while candidates are looked for;
 - `lines`: `item`, `id`, `quantity`, `match`, `sum`, `sumWithCard` if it differs, and the total weight or volume in `amount` if known. A product that the server found itself also has its `name` and `source`;
 - `goodsTotal` without a loyalty card, and `goodsTotalWithCard` if it differs. There is no total without lines, because zero would look like a price;
 - `goodsTotalMin` if some packs have a weight range;
@@ -192,6 +193,8 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 **Barcode rules**
 
 - A match counts only if the barcode on the found product is equal. The search of both stores is loose, and Green's corrects queries.
+- A product that Green found by a barcode is remembered in memory. The next time its price is read again, with all such products in one request, and only a product that is missing there is searched for again.
+- One comparison reads the Green account, address and store once. Carts and writes read them every time.
 - Only codes of 8, 12, 13 or 14 digits are used. In-store codes are not: 13 digits starting with 2 (or 14 starting with 02), and 8 digits starting with 0 or 2.
 - Goods sold by weight never match a piece.
 
@@ -302,7 +305,7 @@ It is offered only when the server is started with `--shelf-prices`. It compares
 - In Gippo the switch resets the payment method. In Green pickup becomes delivery; express stays express.
 - New addresses are added by the user on the site. In Edostavka the user sets the address in the window that `login` opens.
 
-**Lock.** Each client starts its own server process. Green replaces the whole cart on every write, so two writes at once can lose products. The server holds a Windows named pipe, `\\.\pipe\beldostavki-mcp-<store>`, while it changes a cart or an address or saves a login. A second process cannot open the same pipe, and Windows releases it if the owner dies. Another process waits up to 15 seconds, then answers `busy` with nothing written. Calls within one process wait in the same way, because agents send several at once. On other systems there is no lock between processes, and the README says so. The lock cannot stop the user's own browser or phone.
+**Lock.** Each client starts its own server process. Green replaces the whole cart on every write, so two writes at once can lose products. The server holds a lock of the store while it changes a cart or an address or saves a login: on Windows the named pipe `\\.\pipe\beldostavki-mcp-<store>`, on macOS the locked file `~/.beldostavki-mcp/<store>.lock`, on Linux the abstract socket `beldostavki-mcp-<user id>-<store>`. Only one process can hold it, and the system releases it if the owner dies. Another process waits up to 15 seconds, then answers `busy` with nothing written. Calls within one process wait in the same way, because agents send several at once. The test of two processes runs in CI on all three systems. The lock cannot stop the user's own browser or phone.
 
 A login is saved under the same lock, so a login in another client cannot split one update across two accounts.
 
@@ -325,6 +328,8 @@ Some clients give up after about 60 seconds, and adding 50 new products to Gippo
 ## Failures
 
 Stores answer independently and in parallel. A store's status is `ok`, `login_required`, `address_required`, `busy`, `not_attempted`, `unknown` or `failed` with a reason. The whole call is an error only if no store answered. An empty result and a failure are different answers. One store's results never stand in for another's. An unexpected answer to one query does not discard the others. A missing or malformed required field (id, quantity, unit, price, total) is an error or unknown, never a zero.
+
+**Names.** When the computer cannot find a site by its name (`ENOTFOUND`, `EAI_AGAIN`), the answer and the sign-in page say so and advise to check the internet connection, VPN or DNS, so that it is not taken for a block. In everything else it counts as a site that did not answer: the store gets no more requests in this call, a write stays `unknown`, and Edostavka's pause does not start.
 
 **Blocks.** The body is checked before the status code: an HTML page means the store is blocked, never `login_required`, unless it comes with a server error, which means that the store is down. Edostavka's page of verification for programs is the one exception: it carries the cookie the API wants, so the server sends that cookie back once and repeats the request, as in [22](decisions/0022-pass-the-check-as-given.md). If the check stays for a saved login but not for a guest, searches go on as a guest and the rest reports a block without a pause. After any other HTML page or HTTP 429, or a 403 that is not a login refusal, the server sends that store nothing more in this call. The response says that the site requires a browser check or limits requests. The server forges no cookies or headers and does not pose as a browser. Its `User-Agent` says that it is an unofficial program.
 
@@ -422,7 +427,7 @@ What was found on the live sites or in their own code, beyond the units, deliver
 - switching the address;
 - amounts above the limit;
 - the bundle for Claude Desktop in the real app;
-- macOS and Linux.
+- Linux, and on macOS anything but a guest search, which worked in all three stores on 2026-12-26.
 
 Real carts are changed in such checks only with the consent of their owner.
 

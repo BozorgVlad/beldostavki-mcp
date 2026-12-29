@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { sessions } from "../session.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { orElse, replaceFile, sessions } from "../session.js";
 
 /** How long the site is left alone after it blocked us. */
 export const PAUSE_MS = 60 * 60_000;
@@ -17,12 +17,7 @@ export function readPause(file = PAUSE_FILE): number {
   }
 }
 
+/** If it cannot be saved, this process still remembers the pause. */
 export function savePause(until: number, file = PAUSE_FILE) {
-  try {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, String(until));
-  } catch (e) {
-    // This process still remembers the pause.
-    console.error("Could not save the pause", e);
-  }
+  orElse("Could not save the pause", undefined, () => replaceFile(file, String(until)));
 }

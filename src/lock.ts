@@ -1,25 +1,63 @@
-import { createServer, type Server } from "node:net";
+import { closeSync, constants, mkdirSync, openSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Busy, NotAttempted } from "./errors.js";
+import { Busy, NotAttempted, ShopError } from "./errors.js";
 import { sessions } from "./session.js";
 import type { StoreName } from "./stores/types.js";
 
 const RETRY_MS = 100;
-/** Locks held by this process. On systems other than Windows there is no more than that. */
+/** Locks held by this process. */
 const held = new Set<string>();
+type Release = () => void | Promise<void>;
+
+/** Node.js has no name for this flag of macOS: open the file and lock it in one step. */
+const O_EXLOCK = 0x20;
+
+const isTaken = (e: unknown, codes: string[]) => codes.includes((e as NodeJS.ErrnoException).code ?? "");
+
+async function listen(path: string): Promise<Release | undefined> {
+  const server = createServer((client) => client.destroy());
+  try {
+    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+    return () => new Promise((resolve) => server.close(() => resolve()));
+  } catch (e) {
+    if (isTaken(e, ["EADDRINUSE", "EACCES"])) return undefined;
+    throw e;
+  }
+}
+
+/** The file stays: if it were deleted, one process could lock the old file and another a new one. */
+function lockFile(file: string): Release | undefined {
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    // Without O_NONBLOCK the whole server would stand still until the lock is free.
+    const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK, 0o600);
+    return () => closeSync(fd);
+  } catch (e) {
+    if (isTaken(e, ["EAGAIN"])) return undefined;
+    console.error("Could not open the lock file", e);
+    throw new ShopError(`The lock file ${file} cannot be opened, so nothing was changed. Tell the user to check the permissions of this file and its folder.`);
+  }
+}
 
 /**
  * Claude, Pi and T3 each start their own server, and Green replaces the whole cart on every write.
- * Only one process can own a named pipe, and Windows takes it away from a process that died.
+ * Each of these locks has one owner, and the system takes it away from a process that died.
+ * Undefined when another process has it.
  */
-async function openPipe(name: string): Promise<Server | undefined> {
-  const pipe = createServer((client) => client.destroy());
-  try {
-    await new Promise<void>((resolve, reject) => pipe.once("error", reject).listen(`\\\\.\\pipe\\beldostavki-mcp-${name}`, resolve));
-    return pipe;
-  } catch (e) {
-    if (["EADDRINUSE", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "")) return undefined;
-    throw e;
+async function acquire(name: string): Promise<Release | undefined> {
+  switch (process.platform) {
+    case "win32":
+      return listen(`\\\\.\\pipe\\beldostavki-mcp-${name}`);
+    case "darwin":
+      return lockFile(join(homedir(), ".beldostavki-mcp", `${name}.lock`));
+    case "linux":
+      // An abstract socket has no file. All users share these names.
+      return listen(`\0beldostavki-mcp-${process.getuid?.()}-${name}`);
+    default:
+      return () => {};
   }
 }
 
@@ -34,12 +72,12 @@ export async function withLock<T>(
     if (signal?.aborted) throw new NotAttempted();
     if (!held.has(name)) {
       held.add(name);
-      let pipe: Server | undefined;
+      let release: Release | undefined;
       try {
-        if (process.platform === "win32") pipe = await openPipe(name);
-        if (pipe || process.platform !== "win32") return await work();
+        release = await acquire(name);
+        if (release) return await work();
       } finally {
-        if (pipe) await new Promise((resolve) => pipe!.close(resolve));
+        await release?.();
         held.delete(name);
       }
     }
