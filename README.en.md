@@ -68,6 +68,8 @@ Product names are in Russian, as the stores write them. The agent searches in Ru
 
 Then open the store's site and check out there.
 
+Clearing the cart or removing items during replacement or restoration requires confirmation in an MCP form. Without form support, make these changes on the store site.
+
 ## Tools
 
 | Tool | What it does | Login |
@@ -124,7 +126,9 @@ Sums are recounted to the same weight, volume or number of pieces, so a smaller 
 
 For an item without a pick in some store, the server looks there itself: by a remembered pair, then by barcode (Gippo and Green), then by a substitute you approved before. Otherwise it offers up to three similar products, which are never counted.
 
-If a pair was remembered wrongly, tell the agent: it marks the product as a substitute, and the server forgets the pair. To forget all pairs, delete `matches.json`.
+Up to 8,192 possible allocations are checked exhaustively. Larger lists can have a cheaper split. Exact matches are saved only with a shared barcode or when the agent reports your confirmation. The old `matches.json` stays on disk and is ignored.
+
+If a pair was remembered wrongly, tell the agent: it marks the product as a substitute, and the server forgets the pair. To forget all pairs, delete `verified-matches.json`.
 
 ### Prices on the shelf
 
@@ -159,7 +163,7 @@ Besides the logins, the server keeps these files in `~/.beldostavki-mcp`:
 
 | File | What it holds |
 |---|---|
-| `matches.json` | which products are the same in different stores: store names and product ids only |
+| `verified-matches.json` | which products are the same in different stores: store names and product ids only |
 | `preferences.json` | your rules and approved substitutes, shared by all agents on this computer |
 | `carts-<store>.json` | the last carts |
 | `gippo-ids.txt` | the short ids that the agent gets instead of Gippo's long ones. Without the file the agent has to search again, and pairs with Gippo products are not recognised until it has |

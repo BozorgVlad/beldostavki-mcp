@@ -42,6 +42,8 @@ Store names: `edostavka`, `gippo`, `green`. Tool descriptions state that Evroopt
 - Schemas are flat, without `anyOf`, `oneOf` or `$ref`, because some clients reject them.
 - Names, descriptions and input schemas of all tools together stay under 9,700 characters, because they are in the context of every conversation. `get_shelf_prices`, which is off by default, may add 1,700. A test checks both.
 
+Full clears and removals during replace or restore need an accepted MCP form with the removal box checked. The server checks the cart again before writing. Without form support the call fails before any write.
+
 ### Connecting a single store
 
 By default the server serves all three stores. `--stores` takes a comma-separated list and limits it:
@@ -171,7 +173,7 @@ For each store:
 For the whole call:
 
 - `compared`: for every two stores, and for all three, the sums over the items that each of them has: a row `same` with items picked as exact everywhere, and a row `with substitutes`. Sums are recounted to the wanted amount when all amounts are known, so a smaller pack does not look cheaper. `amountsUnknown` names the items where they are not;
-- `split`: the cheapest way found to buy the list, with delivery and minimum orders, without card prices. Every group of stores that has all the items is tried; at equal prices the smaller one wins. A `similar` product or a `substitute` that the user approved, before or in this call, competes on price like the exact goods; one that nobody approved is ignored unless nothing else exists. `substitutes` of a store names the items that are not exact there. At equal prices and as many deliveries the exact goods win. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown`, and as few of them as possible are used, whatever the prices of the goods. `amountsUnknown` names the items whose offers could not be recounted to one amount. Goods are moved between the stores to reach a free delivery or a minimum order when that saves more than they cost there. This is tried one store after another, so a slightly cheaper way can be missed;
+- `split`: the cheapest way found to buy the list, with delivery and minimum orders, without card prices. Every group of stores that has all the items is tried; at equal prices the smaller one wins. A `similar` product or a `substitute` that the user approved, before or in this call, competes on price like the exact goods; one that nobody approved is ignored unless nothing else exists. `substitutes` of a store names the items that are not exact there. At equal prices and as many deliveries the exact goods win. Prices are compared by equal amounts, so the goods total can exceed that of one store. A store where so little cannot be ordered is used only if there is no other way. Stores without a known delivery price are named in `deliveryUnknown`, and as few of them as possible are used, whatever the prices of the goods. `amountsUnknown` names the items whose offers could not be recounted to one amount. Goods are moved between the stores to reach a free delivery or a minimum order when that saves more than they cost there. Up to 8,192 combinations are also checked exhaustively. Larger searches use the heuristic alone and can miss the optimum;
 - `singleStore` in `split`: what one store alone would cost, and what is `missing` there or is sold there only as a substitute that nobody approved (`onlySubstitute`), because a trifle sold in one place can force a second delivery. It is the store with the most items, the cheapest among equals. It is given when the split needs several deliveries, or when another store is cheaper even if what it lacks cost as much as in the split. The delivery is not in its price if `deliveryUnknown` names it. The server does not judge what is a trifle.
 
 Bags are never part of goods totals.
@@ -208,10 +210,10 @@ A found product that cannot be ordered is listed in `unavailable`, and the searc
 
 **Remembered pairs**
 
-- When an item has picks marked `exact` in two or more stores, the pair is saved in `~/.beldostavki-mcp/matches.json`. The file holds store names and product ids only.
+- Exact picks in two or more stores require a common barcode or `rememberExact: true` from the agent after user confirmation to be stored in `~/.beldostavki-mcp/verified-matches.json`. The file holds store names and product ids only.
 - A pair is not saved if the sizes, numbers of pieces or percentages are known and differ, or if only one of the products is sold by weight. Packs of weighed goods need not be equal.
 - Pairs that share a product are joined. A joined product counts only if its size and percentage do not contradict the picked one.
-- A later `exact` pick replaces the old one. If an item has one product of a pair as `exact` and the other as `similar` or `substitute`, the pair is forgotten with everything joined to it, already in that call. A remembered product of another brand says so in `differs`. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
+- A later verified `exact` pick replaces the old one. If an item has one product of a pair as `exact` and the other as `similar` or `substitute`, the pair is forgotten with everything joined to it, already in that call. A remembered product of another brand says so in `differs`. The answer includes the name of a remembered product, so the agent can notice a wrong pair.
 
 **Approved substitutes**
 

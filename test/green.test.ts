@@ -268,7 +268,7 @@ test("a write sends the whole cart with bags, read just before it", async () => 
   // Packs, not kilograms.
   assert.deepEqual(site.cart, [{ productId: 1, quantity: 5 }, { productId: 99, quantity: 1 }, { productId: 6, quantity: 3 }, { productId: 2, quantity: 2 }]);
   assert.deepEqual(seen.slice(-2).map((s) => `${s.method} ${s.path}`), ["GET carts/", "PUT carts/5/products"]);
-  await shop.remove(["1", "6"], before);
+  await shop.remove(["1", "6"], await shop.cart());
   assert.deepEqual(site.cart.map((l) => l.productId), [99, 2]);
 });
 
@@ -315,4 +315,14 @@ test("the delivery terms come from the profile, in roubles", async () => {
   assert.equal(await terms({ ...live, reducedCost: 199 }), null);
   assert.equal(await terms(live, { deliveryTypeId: "take_away", pickUpStoreId: 2 }), null);
   assert.equal(await terms(live, { deliveryAddress: null }), null);
+});
+
+test("Green refuses a stale change to a line edited by another device", async () => {
+  const { shop, site, writes } = fakeSite();
+  const before = await shop.cart();
+  site.cart[0]!.quantity = 4;
+  for (const result of [await shop.remove(["1"], before), await shop.put([{ id: "1", quantity: 2 }], before)]) {
+    assert.ok("error" in result[0]!);
+  }
+  assert.equal(writes().length, 0);
 });

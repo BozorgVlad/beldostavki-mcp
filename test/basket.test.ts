@@ -172,7 +172,7 @@ test("when the time ends, prices stay and the items that were not looked up say 
   assert.equal(stores.green.notPicked[0].status, "not_attempted");
 });
 
-test("only exact picks in two stores are remembered, unless their sizes differ", async () => {
+test("an exact label alone does not persist a pair", async () => {
   const gippo = fakeStore({ goods: [product("a", 2, cream), product("b", 2, { name: "Молоко 1 л" }), product("c", 2, { name: "Картофель 1 кг", byWeight: true, packKg: 1 }), product("d", 2), product("e", 2)] });
   const green = fakeStore({ goods: [product("1", 2), product("2", 2, { name: "Молоко 0.9 л" }), product("3", 2, { name: "Картофель 2 кг", byWeight: true, packKg: 2 }), product("4", 2), product("5", 2, { byWeight: true, packKg: 1 })] });
   const { memory, added } = fakeMemory();
@@ -183,7 +183,12 @@ test("only exact picks in two stores are remembered, unless their sizes differ",
     item("сыр", pick("gippo", "d"), pick("green", "4", "similar")),
     item("лук", pick("gippo", "e"), pick("green", "5")),
   ], memory);
-  assert.deepEqual(added, [{ gippo: "a", green: "1" }, { gippo: "c", green: "3" }]);
+  assert.deepEqual(added, []);
+  await compare({ gippo, green }, [
+    { ...item("сметана", pick("gippo", "a"), pick("green", "1")), rememberExact: true },
+    { ...item("молоко", pick("gippo", "b"), pick("green", "2")), rememberExact: true },
+  ], memory);
+  assert.deepEqual(added, [{ gippo: "a", green: "1" }]);
 });
 
 test("a list with mistakes is refused before any request", async () => {
@@ -415,4 +420,12 @@ test("a wrong pair is forgotten when its product is picked as something else, in
   const vague = fakeMemory(known);
   await compare(stores, [item("йогурт", pick("gippo", "a", "similar"), pick("green", "1", "similar"))], vague.memory);
   assert.deepEqual(vague.wrong, []);
+});
+
+test("a shared barcode permits remembering an exact pair", async () => {
+  const goods = [product("1", 2, { ...cream, barcodes: ["4810000000000"] })];
+  const { memory, added } = fakeMemory();
+  await compare({ green: fakeStore({ goods }), gippo: fakeStore({ goods }) },
+    [item("сметана", pick("green", "1"), pick("gippo", "1"))], memory);
+  assert.deepEqual(added, [{ green: "1", gippo: "1" }]);
 });

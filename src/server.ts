@@ -159,7 +159,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
         description:
           "Prices a shopping list, a cart or a past order in several stores. One pick for each item is enough: the server looks in the others. " +
           "source means found and counted: check its name. candidates are not counted: add the right one as a pick, in a like amount, and call again with find false. " +
-          "match is exact only when brand, variety and size all agree; exact picks are remembered; pick a wrong pair as substitute to forget it. " +
+          "exact requires same brand, variety and size. Mark a wrong pair substitute to forget it. " +
           "compared sums the items that stores share, by equal amounts: tell the user the result for the same goods and with substitutes apart (amountsUnknown may differ in amount), how each substitute differs, and what its name leaves open, such as raw or roasted. " +
           "withDelivery is what the user pays, without bags. deliveryUnknown says why its price is missing: tell the user. belowMinOrder is what the usual delivery still needs. split is the cheapest way found to buy all with delivery, without card prices. It takes what is not exact only if approved or nothing else is sold, and avoids stores with deliveryUnknown. singleStore is one store alone; onlySubstitute there is not approved. " +
           "nothingSimilar only means no such brand and size: search that store before you say it has none. " +
@@ -173,6 +173,7 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
                   .array(z.object({ store, id: z.string(), quantity: z.number().int().min(1).max(999).describe("Pieces, or packs of weighed goods"), match: z.enum(MATCHES) }))
                   .min(1)
                   .max(enabled.length),
+                rememberExact: z.boolean().optional().describe("Only when the user confirms an exact pair"),
                 approved: z.boolean().optional().describe("Only when the user decides: true remembers the substitutes picked here, false forgets them"),
               }),
             )
@@ -243,9 +244,9 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
     {
       title: "Change a cart",
       description:
-        "Sets final quantities in the cart of one store: to add 1 to 2 give 3, 0 removes, everything else stays. Only when the user wants that, all products in one call. " +
+        "Set final quantities in one call on request. To add 1 to 2 give 3. Zero removes. Other items stay by default. " +
         "First show replacements the user has not agreed to, with the total. " +
-        "If the cart has goods the user did not speak of, ask first whether to keep them; replace removes them. " +
+        "Ask before replacing. Full clears and implicit removals require an MCP form. " +
         "done and removed are what the store did, was is the old quantity. Tell the user about problems, otherChanges, unavailable and checkout. " +
         "For goods out of stock offer two or three replacements from the same store, never choosing silently. " +
         "For not_attempted repeat the same call, unless its reason says otherwise, and keep the first undo. For unknown call get_cart first. " +
@@ -267,7 +268,24 @@ export function createServer(enabled: StoreName[], shops: Shops, attempts: Recor
           const change = items.length > 0 || replace;
           if (change && restore !== undefined) throw new ShopError("restore goes alone, without items and replace.");
           if (!change && restore === undefined) throw new ShopError("There is nothing to change: give items, replace or restore.");
-          return updateCart(name, shops[name], items, ctx.mcpReq.signal, { lock, snapshots: createSnapshots(), replace, restore });
+          return updateCart(name, shops[name], items, ctx.mcpReq.signal, {
+            lock, snapshots: createSnapshots(), replace, restore,
+            async confirmRemoval(lines, signal) {
+              const support = server.server.getClientCapabilities()?.elicitation;
+              if (!support || ("url" in support && !support.form)) {
+                throw new ShopError("This client cannot confirm removal. No changes made. Review the cart on the store site.");
+              }
+              const answer = await server.server.elicitInput({
+                mode: "form",
+                message: [LABEL[name], "Remove these items from the cart?", ...lines.map(cell)].join("\n"),
+                requestedSchema: {
+                  type: "object", properties: { remove: { type: "boolean", title: "Remove listed items", default: false } },
+                  required: ["remove"],
+                },
+              }, { signal });
+              return answer.action === "accept" && answer.content?.remove === true;
+            },
+          });
         },
         nothingDone,
         updateText,

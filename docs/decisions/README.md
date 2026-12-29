@@ -27,3 +27,4 @@ Why this server is the way it is. Each file records one decision: the situation,
 | [21](0021-edostavka-on-our-own-page.md) | Edostavka: sign in on our own page, the window only for the address | 2026-12-25 | accepted, not tried live |
 | [22](0022-pass-the-check-as-given.md) | Pass the site's check for programs as given, and pause when it fails | 2026-12-25 | accepted |
 | [23](0023-shelf-prices-from-infoprice.md) | Shelf prices from Infoprice, as a tool that is off by default | 2026-12-26 | accepted |
+| [24](0024-cart-and-comparison-checks.md) | Confirm removals, verify pairs and check small splits exhaustively | 2026-12-29 | accepted |

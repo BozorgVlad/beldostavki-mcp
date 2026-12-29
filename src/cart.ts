@@ -40,6 +40,7 @@ interface Options {
   writeMs?: number;
   lookupMs?: number;
   replace?: boolean;
+  confirmRemoval?: (lines: string[], signal: AbortSignal) => Promise<boolean>;
   snapshots?: Snapshots;
   /** The id of an earlier cart, instead of changes. */
   restore?: string;
@@ -259,7 +260,7 @@ export async function updateCart(
   shop: Store,
   given: Change[],
   signal: AbortSignal,
-  { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots, restore }: Options = {},
+  { lock = withLock, writeMs = WRITE_MS, lookupMs = LOOKUP_MS, replace, snapshots, restore, confirmRemoval }: Options = {},
 ) {
   for (const { id } of given) checkId(shop, name, id);
   if (new Set(given.map((c) => c.id)).size < given.length) throw new ShopError("The same id is in the list twice. Give each product once, with its final quantity.");
@@ -297,6 +298,19 @@ export async function updateCart(
     };
 
     const toRemove = changes.filter((c) => !c.quantity && anyLineOf(before, c.id)).map((c) => c.id);
+    if (confirmRemoval && toRemove.length && (replace || earlier || toRemove.length === allLinesOf(before).length)) {
+      const describe = (cart: Cart) => allLinesOf(cart).map(({ id, name, quantity }) => [id, name, quantity]);
+      const shown = JSON.stringify(describe(before));
+      const lines = toRemove.map((id) => {
+        const line = anyLineOf(before, id)!;
+        return [id, line.name, line.quantity ?? "?"].join(" · ");
+      });
+      if (!await confirmRemoval(lines, writing)) throw new ShopError("Removal was not confirmed. No changes made.");
+      const current = await shop.cart(writing, { delivery: false, beforeChange: true });
+      if (current.addressRequired || JSON.stringify(describe(current)) !== shown) {
+        throw new ShopError("The cart changed during confirmation. Read get_cart again.");
+      }
+    }
     if (amounts.length) await write(amounts.map((a) => a.id), !toRemove.length, () => shop.put(amounts, before, writing));
     if (toRemove.length) {
       const wanted = changes.filter((c) => c.quantity > 0);

@@ -273,3 +273,11 @@ test("whatever is not exact needs the approval of the user", () => {
   };
   assert.deepEqual([stores("similar"), stores("substitute"), stores("similar", true)], [["gippo"], ["gippo"], ["green"]]);
 });
+
+test("reassigning three items reaches free delivery without losing the other minimum", () => {
+  const items = ["A", "B", "C", "D", "E"];
+  const row = (prices: number[]) => prices.flatMap((p, i) => p ? [choice(items[i]!, piece(p, { id: items[i]! }))] : []);
+  const choices: Choices = new Map([["green", row([0, 15, 15, 8, 6])], ["edostavka", row([8, 0, 19, 10, 8])]]);
+  const terms: Terms = new Map([["green", { price: 8, freeFrom: 30 }], ["edostavka", { price: 5, minOrder: [25] }]]);
+  assert.equal(split(items, choices, terms).withDelivery, 61);
+});
