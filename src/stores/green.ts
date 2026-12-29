@@ -377,16 +377,16 @@ export class Green implements AddressStore {
     return list("green", await this.api.call<RawProduct[]>("GET", `carts/${cartId}/products`, { query: { storeId }, signal }), "products");
   }
 
-  put(amounts: Amount[], _before: Cart, signal?: AbortSignal) {
-    return this.#replaceCart(amounts, signal);
+  put(amounts: Amount[], before: Cart, signal?: AbortSignal) {
+    return this.#replaceCart(amounts, before, signal);
   }
 
-  remove(ids: string[], _before: Cart, signal?: AbortSignal) {
-    return this.#replaceCart(ids.map((id) => ({ id, quantity: 0 })), signal);
+  remove(ids: string[], before: Cart, signal?: AbortSignal) {
+    return this.#replaceCart(ids.map((id) => ({ id, quantity: 0 })), before, signal);
   }
 
   /** The site replaces the whole cart with this list, so it carries every line, bags too. */
-  #replaceCart(amounts: Amount[], signal?: AbortSignal) {
+  #replaceCart(amounts: Amount[], before: Cart, signal?: AbortSignal) {
     return together(amounts, async () => {
       // Nothing may come between this read and the PUT: it would be overwritten.
       const cart = await this.api.call<RawCart>("GET", "carts/", { signal });
@@ -395,7 +395,12 @@ export class Green implements AddressStore {
       }
       const lines = list("green", cart?.cartProducts, "cartProducts").map(checkedLine);
       const next = new Map(lines.map(({ productId, quantity }) => [productId, quantity]));
+      const expected = new Map([...before.items, ...(before.unavailable ?? []), ...(before.bags ?? [])]
+        .map((line) => [line.id, line.quantity]));
       for (const { id, quantity } of amounts) {
+        if (next.get(Number(id)) !== expected.get(id)) {
+          throw new ShopError("Green cart changed on another device. Read get_cart before making further changes.");
+        }
         if (quantity) next.set(Number(id), quantity);
         else next.delete(Number(id));
       }

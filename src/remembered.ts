@@ -28,8 +28,8 @@ export const merge = (known: Same[], found: Same[]) =>
 export const withoutWrong = (known: Same[], wrong: Same[]) => known.filter((group) => !wrong.some((pair) => holds(group, pair)));
 const holds = (group: Same, pair: Same) => STORES.every((s) => pair[s] === undefined || pair[s] === group[s]);
 
-/** Pairs that the agent marked as exact. Only store names and product ids. */
-export function createMemory(file = join(homedir(), ".beldostavki-mcp", "matches.json")): Memory {
+/** Pairs with a shared barcode or user confirmation. Only store names and product ids. */
+export function createMemory(file = join(homedir(), ".beldostavki-mcp", "verified-matches.json")): Memory {
   const load = (): Same[] => {
     const saved = readJson(file);
     if (!Array.isArray(saved)) return [];

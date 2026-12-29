@@ -16,6 +16,7 @@ export interface Item {
   picks: StorePick[];
   /** True keeps the substitutes picked here for the next time, false forgets them. */
   approved?: boolean;
+  rememberExact?: boolean;
 }
 
 const LOOK_THROUGH = 30;
@@ -285,10 +286,13 @@ async function withBarcodes(wanted: Wanted[], sides: Side[], signal: AbortSignal
   return coded;
 }
 
-/** Products that the agent called exact in two or more stores, unless their sizes say otherwise. */
+/** Only user-confirmed pairs or products sharing a barcode can persist. */
 function confirmed(items: Item[], known: Map<StorePick, Product>): Same[] {
-  return items.flatMap(({ picks }) => {
+  return items.flatMap(({ picks, rememberExact }) => {
     const exact = readPicks(picks.filter(isExact), known);
+    const shared = exact[0]?.product.barcodes?.some((code) =>
+      code.trim() && exact.every(({ product }) => product.barcodes?.includes(code)));
+    if (!rememberExact && !shared) return [];
     const agree = exact.every(({ product: a }) => exact.every(({ product: b }) => a.byWeight === b.byWeight && mayBeSame(a, b)));
     return exact.length > 1 && agree ? [Object.fromEntries(exact.map(({ store, id }) => [store, id])) as Same] : [];
   });

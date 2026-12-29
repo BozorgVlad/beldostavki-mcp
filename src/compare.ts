@@ -312,6 +312,26 @@ function singleStoreView(plan: Plan, items: string[], choices: Choices) {
   };
 }
 
+/** Keep the heuristic on ties. Bound the work even for a list of 50 products. */
+function refine(market: Market, best: Plan): Plan {
+  const count = market.pools.reduce((n, pool) => n * pool.length, 1);
+  if (count > 8192) return best;
+  const taken: Offer[] = [];
+  function visit(index: number) {
+    if (index === market.pools.length) {
+      const plan = planOf(market, taken);
+      if (byPrice(plan, best) < 0) best = { ...plan, taken: taken.slice() };
+      return;
+    }
+    for (const offer of market.pools[index]!) {
+      taken[index] = offer;
+      visit(index + 1);
+    }
+  }
+  visit(0);
+  return best;
+}
+
 /**
  * The cheapest way to buy the list, delivery and minimum orders included. Card prices are left out.
  * A store whose delivery price is unknown cannot be compared by price, so as few of them as possible are used.
@@ -322,11 +342,12 @@ export function split(items: string[], choices: Choices, terms: Terms = new Map(
   const market: Market = { stores: [...choices.keys()], terms, pools: found.map(({ offers }) => offers).filter((pool) => pool.length) };
 
   // A plan has to have all that can be bought at all, and all the stores together do.
-  const best = groups(market.stores)
+  const initial = groups(market.stores)
     .map((stores) => cheapestIn(stores, market))
     .filter((plan) => plan.taken.length === market.pools.length)
     .map((plan) => improved(plan, market))
     .sort(byPrice)[0]!;
+  const best = refine(market, initial);
   const single = singleStorePlan(best, market);
 
   const goodsTotal = sum(best.parts.map((part) => part.goodsTotal));

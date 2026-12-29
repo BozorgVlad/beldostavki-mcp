@@ -21,7 +21,7 @@ const lock = ((_store: unknown, work: () => unknown) => work()) as any;
 
 const product = { id: "1", name: "Молоко", price: 2, byWeight: false, available: true, barcodes: ["4810000000000"] };
 /** Calls one tool of a server whose stores answer from memory. */
-async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }, shops?: any) {
+async function call(name: string, args: object, cart: Record<string, number> = { 1: 1 }, shops?: any, confirm?: () => boolean) {
   const asked: unknown[][] = [];
   const shop = {
     checkout: "Sign in.",
@@ -40,10 +40,14 @@ async function call(name: string, args: object, cart: Record<string, number> = {
   const attempt = { signIn: async (_: unknown, switching: boolean) => (asked.push(["signIn", switching]), "new") } as any;
   const [client, side] = InMemoryTransport.createLinkedPair();
   await createServer([...STORES], shops ?? { edostavka: shop, gippo: shop, green: shop }, { edostavka: attempt, gippo: attempt, green: attempt }, lock).connect(side);
-  const reply = (id: number) => new Promise<any>((resolve) => (client.onmessage = (m: any) => m.id === id && resolve(m.result)));
+  const reply = (id: number) => new Promise<any>((resolve) => (client.onmessage = (m: any) => {
+    if (m.method === "elicitation/create" && confirm) {
+      void client.send({ jsonrpc: "2.0", id: m.id, result: { action: "accept", content: { remove: confirm() } } });
+    } else if (m.id === id) resolve(m.result);
+  }));
   await client.start();
   const ready = reply(1);
-  await client.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+  await client.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: confirm ? { elicitation: { form: {} } } : {}, clientInfo: { name: "t", version: "1" } } });
   await ready;
   await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   const result = reply(2);
@@ -111,7 +115,7 @@ test("a guest gets prices, and each store says once that they may differ at the 
 
 test("a cart can be replaced and brought back in a later call", async () => {
   const cart = { 1: 2, 2: 5 };
-  const change = await call("update_cart", { store: "green", items: [{ id: "3", quantity: 1 }], replace: true }, cart);
+  const change = await call("update_cart", { store: "green", items: [{ id: "3", quantity: 1 }], replace: true }, cart, undefined, () => true);
   assert.deepEqual(cart, { 3: 1 });
   const undo = /^undo: (\w+)$/m.exec(change.text)![1]!;
   const { text } = await call("get_cart", { stores: ["green"], earlier: true }, cart);
@@ -120,7 +124,7 @@ test("a cart can be replaced and brought back in a later call", async () => {
   // Both ways to see a cart say what it costs and how to get to it.
   for (const shown of [text, change.text]) assert.match(shown, /^deliveryPrice: 5\ntoFreeDelivery: 20\nwithDelivery: 45\n(cartUrl: \n)?checkout: Sign in\.$/m);
   assert.doesNotMatch((await call("get_cart", { stores: ["green"] }, {})).text, /checkout|withDelivery/);
-  const back = await call("update_cart", { store: "green", restore: undo }, cart);
+  const back = await call("update_cart", { store: "green", restore: undo }, cart, undefined, () => true);
   assert.deepEqual(cart, { 1: 2, 2: 5 });
   assert.match(back.text, /^removed: 3 Молоко$/m);
   // Of another store, together with items, and nothing at all.
@@ -142,4 +146,24 @@ test("rules of the user stand above what is found, until they are removed", asyn
   assert.ok(wrong.isError && /exactly as in the list: кешью только жареный/.test(wrong.text));
   assert.equal((await call("shopping_rules", { remove: ["кешью только жареный"] })).text, '{"rules":[]}');
   assert.equal((await call("shopping_rules", {})).text, '{"rules":[]}');
+});
+
+test("without an interactive client a full clear needs confirmation", async () => {
+  for (const change of [{ replace: true }, { items: [{ id: "1", quantity: 0 }] }]) {
+    const result = await call("update_cart", { store: "green", ...change });
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.cart, { 1: 1 });
+  }
+});
+
+test("declining or editing during confirmation prevents all writes", async () => {
+  for (const accept of [false, true]) {
+    const cart = { 1: 1 };
+    const result = await call("update_cart", { store: "green", replace: true, items: [{ id: "2", quantity: 1 }] }, cart, undefined, () => {
+      if (accept) cart[1] = 3;
+      return accept;
+    });
+    assert.ok(result.isError);
+    assert.deepEqual(cart, { 1: accept ? 3 : 1 });
+  }
 });

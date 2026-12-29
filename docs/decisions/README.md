@@ -28,3 +28,4 @@ Why this server is the way it is. Each file records one decision: the situation,
 | [22](0022-pass-the-check-as-given.md) | Pass the site's check for programs as given, and pause when it fails | 2026-12-25 | accepted |
 | [23](0023-shelf-prices-from-infoprice.md) | Shelf prices from Infoprice, as a tool that is off by default | 2026-12-26 | accepted |
 | [24](0024-lock-on-macos-and-linux.md) | The lock between processes on macOS and Linux too | 2026-12-26 | accepted |
+| [25](0025-cart-and-comparison-checks.md) | Confirm removals, verify pairs and check small splits exhaustively | 2026-12-29 | accepted |
